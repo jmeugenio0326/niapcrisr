@@ -211,6 +211,7 @@ function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const latestRecord = getLatestRecord(records);
   const nextSeries = nextDatabaseSeries(records);
   const sortedRecords = [...records].sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
@@ -302,11 +303,11 @@ function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
       <div className="workspace-heading"><div><div className="system-title iar"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>IAR</strong><em>PR SERIES TRACKING</em></span></div><h1>IAR entries</h1><p className="muted">Track PR numbers with automatically generated series numbers.</p></div></div>
       <nav className="tabs" aria-label="IAR sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => { setTab("fillup"); setEditMode(false); setSelected([]); }}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
-      {tab === "fillup" ? <section className="form-layout"><div className="form-card glass-card">
+      {tab === "fillup" ? <section className="form-layout single-column"><div className="form-card glass-card">
         <section className="latest-entry-preview" aria-label="Latest IAR entry"><div><p className="eyebrow">LATEST IAR ENTRY</p><strong>{latestRecord ? <>{latestRecord.series}-{latestRecord.prNumber}</> : "No IAR entries yet"}</strong></div>{latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}</section>
-        <div className="section-title"><div className="icon-tile iar"><ClipboardList size={20} /></div><div><h2>New IAR entry</h2><p className="muted">Enter a PR number; the series is generated automatically.</p></div></div>
+        <div className="section-title"><div className="icon-tile iar"><ClipboardList size={20} /></div><div><h2>New IAR entry</h2><p className="muted">Enter a PR number; the series is generated automatically.</p></div><GuideButton mode="IAR" onClick={() => setShowGuide(true)} /></div>
         <form onSubmit={save}><Field label="PR number" type="number" min="1" step="1" required value={prNumber} onChange={setPrNumber} placeholder="e.g. 1234" /><div className="preview"><span>Identifier preview</span><strong>IAR {nextSeries}-{prNumber || "PR"}</strong></div><button className={`primary-button wide save-button iar-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form>
-      </div><div className="tips-card glass-card"><p className="eyebrow">QUICK GUIDE</p><h3>IAR format</h3><div className="format-display">IAR <span>series</span>-<span>PR number</span></div><p className="muted">The series number is generated from the existing IAR records. Enter only the PR number.</p></div></section> : <section className="database-card iar-database-card">
+      </div>{showGuide && <QuickGuide mode="IAR" onClose={() => setShowGuide(false)} />}</section> : <section className="database-card iar-database-card">
         <div className="database-toolbar"><div><h2>IAR</h2><span className="sort-hint">Series and PR numbers, newest first</span></div><div className="toolbar-actions iar-database-actions"><span className="muted small">{records.length} entries</span><button className="secondary-button" disabled={!records.length} onClick={exportIar}><Download size={16} /> Export</button>{editMode ? <><label className="iar-select-all"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> Select all</label><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Remove {selected.length ? `(${selected.length})` : ""}</button><button className="secondary-button" onClick={() => { setEditMode(false); setSelected([]); }}>Done</button></> : <button className="secondary-button" disabled={!records.length} onClick={() => setEditMode(true)}><FilePenLine size={16} /> Edit</button>}</div></div>
         <div className="iar-record-list">{sortedRecords.map((record) => <article className="iar-record" key={record.id}>{editMode && <label className="iar-record-select"><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggleSelected(record.id)} aria-label={`Select IAR series ${record.series}, PR ${record.prNumber}`} /></label>}<div className="iar-record-details"><p className="eyebrow">IAR</p><strong>{record.series}-{record.prNumber}</strong></div><div className="iar-record-actions">{Number.isFinite(Number(record.createdAt)) && <time dateTime={new Date(Number(record.createdAt)).toISOString()}>{new Date(Number(record.createdAt)).toLocaleString()}</time>}{editMode && <button className="secondary-button iar-edit-button" onClick={() => setEditing({ ...record, series: String(record.series), prNumber: String(record.prNumber) })}><FilePenLine size={15} /> Edit</button>}</div></article>)}{!sortedRecords.length && <EmptyState icon={<Database />} title="No IAR entries yet" text="Saved IAR series and PR numbers will appear here." />}</div>
       </section>}
@@ -344,6 +345,7 @@ function Fillup({ person, mode, onModeChange, setNotice }) {
   const [form, setForm] = useState(emptyForm);
   const [records, setRecords] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   useEffect(() => {
     setRecords([]);
     return onValue(ref(database, `records/${person.id}/${mode}`), (snapshot) => setRecords(Object.entries(snapshot.val() || {}).map(([id, record]) => ({ id, ...record }))));
@@ -365,12 +367,12 @@ function Fillup({ person, mode, onModeChange, setNotice }) {
     } catch { setNotice({ type: "error", text: "Could not save the record. Check your Firebase permissions." }); }
     finally { setSaving(false); }
   };
-  return <section className="form-layout"><div className="form-card glass-card">
+  return <section className="form-layout single-column"><div className="form-card glass-card">
     <section className="latest-entry-preview" aria-label={`Latest ${mode} entry`}>
       <div><p className="eyebrow">LATEST {mode} ENTRY</p><strong>{latestRecord ? latestRecord.identifier : `No ${mode} entries yet`}</strong></div>
       {latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}
     </section>
-    <div className="section-title"><div className={`icon-tile ${mode.toLowerCase()}`}>{mode === "PC" ? <ClipboardList size={20} /> : <Database size={20} />}</div><div><h2>New {mode} entry</h2><p className="muted">Enter the parts of the identifier below.</p></div></div><form onSubmit={save}><div className="field-grid"><Field label="Month" type="number" min="1" max="12" value={form.month} onChange={(value) => setForm({ ...form, month: value })} /><Field label="Day" type="number" min="1" max="31" value={form.day} onChange={(value) => setForm({ ...form, day: value })} /><Field label="Series" type="number" min="1" value={form.series} onChange={(value) => setForm({ ...form, series: value })} /></div><div className="preview"><span>Identifier preview</span><strong>{formatRecordId(mode, form.month || "—", form.day || "—", form.series || "—")}</strong></div><button className={`primary-button wide save-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form></div><div className="tips-card glass-card"><p className="eyebrow">QUICK GUIDE</p><h3>{mode === "PC" ? "IAR format" : "RIS format"}</h3><div className="format-display">{mode === "PC" ? "IAR: PC-" : ""}<span>month</span>-<span>day</span>-<span>series</span></div><p className="muted">Series numbers are automatically suggested from existing records with the same month and day.</p><div className="tip-item"><Check size={15} /> Edit or remove records anytime</div><div className="tip-item"><Check size={15} /> Export records to Excel</div></div></section>;
+    <div className="section-title"><div className={`icon-tile ${mode.toLowerCase()}`}>{mode === "PC" ? <ClipboardList size={20} /> : <Database size={20} />}</div><div><h2>New {mode} entry</h2><p className="muted">Enter the parts of the identifier below.</p></div><GuideButton mode={mode} onClick={() => setShowGuide(true)} /></div><form onSubmit={save}><div className="field-grid"><Field label="Month" type="number" min="1" max="12" value={form.month} onChange={(value) => setForm({ ...form, month: value })} /><Field label="Day" type="number" min="1" max="31" value={form.day} onChange={(value) => setForm({ ...form, day: value })} /><Field label="Series" type="number" min="1" value={form.series} onChange={(value) => setForm({ ...form, series: value })} /></div><div className="preview"><span>Identifier preview</span><strong>{formatRecordId(mode, form.month || "—", form.day || "—", form.series || "—")}</strong></div><button className={`primary-button wide save-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form></div>{showGuide && <QuickGuide mode={mode} onClose={() => setShowGuide(false)} />}</section>;
 }
 
 function RecordsDatabase({ person, mode, setNotice }) {
@@ -390,6 +392,21 @@ function RecordsDatabase({ person, mode, setNotice }) {
 
 function Header({ currentUser, onLogout }) { return <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>PCRISR</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out"><LogOut size={17} /></button></div></header>; }
 function Field({ label, value, onChange, type = "text", ...props }) { return <label className="field"><span>{label}</span><input type={type} value={value} onChange={(event) => onChange(event.target.value)} {...props} /></label>; }
+function GuideButton({ mode, onClick }) { return <button type="button" className={`guide-button ${mode.toLowerCase()}`} aria-label={`Open ${mode} quick guide`} aria-haspopup="dialog" onClick={onClick}>?</button>; }
+function QuickGuide({ mode, onClose }) {
+  const isIar = mode === "IAR";
+  const isPc = mode === "PC";
+  return <Modal title={`${mode} quick guide`} onClose={onClose}>
+    <div className="quick-guide-content">
+      <p className="eyebrow">QUICK GUIDE</p>
+      <h3>{isIar || isPc ? "IAR format" : "RIS format"}</h3>
+      <div className="format-display">{isIar ? <>IAR <span>series</span>-<span>PR number</span></> : <>{isPc && "IAR: PC-"}<span>month</span>-<span>day</span>-<span>series</span></>}</div>
+      <p className="muted">{isIar ? "The series number is generated from existing IAR records. Enter only the PR number." : "Series numbers are automatically suggested from existing records with the same month and day."}</p>
+      <div className="tip-item"><Check size={15} /> Edit or remove {isIar ? "entries" : "records"} from the Database</div>
+      <div className="tip-item"><Check size={15} /> Export records to Excel</div>
+    </div>
+  </Modal>;
+}
 function Notice({ notice, onClose }) {
   useEffect(() => {
     const timeoutId = window.setTimeout(onClose, 4500);
@@ -398,6 +415,6 @@ function Notice({ notice, onClose }) {
   return <div className={`notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"} aria-live={notice.type === "error" ? "assertive" : "polite"}><span>{notice.text}</span><button onClick={onClose} aria-label="Dismiss notification"><X size={15} /></button></div>;
 }
 function EmptyState({ icon, title, text }) { return <div className="empty-state">{icon}<strong>{title}</strong><span>{text}</span></div>; }
-function Modal({ title, onClose, children }) { return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="modal"><div className="modal-header"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={18} /></button></div>{children}</div></div>; }
+function Modal({ title, onClose, children }) { return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></div>{children}</div></div>; }
 
 export default App;
