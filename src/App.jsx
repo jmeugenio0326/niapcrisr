@@ -326,12 +326,17 @@ function PersonChoice({ person, onChoose, onBack }) {
 function Workspace({ person, mode, onModeChange, onBack, onDirectory, notice, setNotice }) {
   const [tab, setTab] = useState("fillup");
   const activeMode = modeLabel(mode);
+  const switchMode = (nextMode) => {
+    if (nextMode === mode) return;
+    onModeChange(nextMode);
+    setNotice({ type: "success", text: `Switched to ${nextMode}.` });
+  };
   return <div className="app-shell"><Header currentUser={person} onLogout={onDirectory} /><main className="page-content workspace">
     <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button>
-    <div className="workspace-heading"><div><div className={`system-title ${mode.toLowerCase()}`}><span className="system-title-icon">{mode === "PC" ? <ClipboardList size={28} /> : <Database size={28} />}</span><span><strong>{activeMode.short}</strong><em>{activeMode.title}</em></span></div><h1>{person.name || person.id}</h1><p className="muted">{mode === "PC" ? "Manage IAR identifiers and petty cash records." : "Manage RIS identifiers and requisition records."}</p></div><div className="mode-controls"><div className="mode-switcher" role="group" aria-label="Switch record system"><button className={mode === "PC" ? "active pc" : ""} onClick={() => onModeChange("PC")}>PC</button><button className={mode === "RIS" ? "active ris" : ""} onClick={() => onModeChange("RIS")}>RIS</button></div></div></div>
+    <div className="workspace-heading"><div className="workspace-title-row"><div className={`system-title ${mode.toLowerCase()}`}><span className="system-title-icon">{mode === "PC" ? <ClipboardList size={28} /> : <Database size={28} />}</span><span><strong>{activeMode.short}</strong><em>{activeMode.title}</em></span></div><h1>{person.name || person.id}</h1></div><div className="mode-controls"><div className="mode-switcher" role="group" aria-label="Switch record system"><button className={mode === "PC" ? "active pc" : ""} aria-pressed={mode === "PC"} onClick={() => switchMode("PC")}>PC</button><button className={mode === "RIS" ? "active ris" : ""} aria-pressed={mode === "RIS"} onClick={() => switchMode("RIS")}>RIS</button></div></div></div>
     <nav className="tabs"><button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
     {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
-    {tab === "fillup" ? <Fillup person={person} mode={mode} onModeChange={onModeChange} setNotice={setNotice} /> : <RecordsDatabase person={person} mode={mode} setNotice={setNotice} />}
+    {tab === "fillup" ? <Fillup person={person} mode={mode} onModeChange={switchMode} setNotice={setNotice} /> : <RecordsDatabase person={person} mode={mode} setNotice={setNotice} />}
   </main></div>;
 }
 
@@ -353,9 +358,10 @@ function Fillup({ person, mode, onModeChange, setNotice }) {
     try {
       const record = { ...form, month: Number(form.month), day: Number(form.day), series: Number(form.series), identifier: formatRecordId(mode, form.month, form.day, form.series), createdAt: Date.now() };
       await push(ref(database, `records/${person.id}/${mode}`), record);
-      setNotice({ type: "success", text: `${mode} record saved successfully.` });
+      const nextMode = mode === "PC" ? "RIS" : "PC";
+      onModeChange(nextMode);
+      setNotice({ type: "success", text: `${mode} record saved successfully. Switched to ${nextMode}.` });
       setForm(resetRecordForm(nextDatabaseSeries([...records, record])));
-      onModeChange(mode === "PC" ? "RIS" : "PC");
     } catch { setNotice({ type: "error", text: "Could not save the record. Check your Firebase permissions." }); }
     finally { setSaving(false); }
   };
@@ -384,7 +390,13 @@ function RecordsDatabase({ person, mode, setNotice }) {
 
 function Header({ currentUser, onLogout }) { return <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>PCRISR</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out"><LogOut size={17} /></button></div></header>; }
 function Field({ label, value, onChange, type = "text", ...props }) { return <label className="field"><span>{label}</span><input type={type} value={value} onChange={(event) => onChange(event.target.value)} {...props} /></label>; }
-function Notice({ notice, onClose }) { return <div className={`notice ${notice.type}`}><span>{notice.text}</span><button onClick={onClose}><X size={15} /></button></div>; }
+function Notice({ notice, onClose }) {
+  useEffect(() => {
+    const timeoutId = window.setTimeout(onClose, 4500);
+    return () => window.clearTimeout(timeoutId);
+  }, [notice.type, notice.text, onClose]);
+  return <div className={`notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"} aria-live={notice.type === "error" ? "assertive" : "polite"}><span>{notice.text}</span><button onClick={onClose} aria-label="Dismiss notification"><X size={15} /></button></div>;
+}
 function EmptyState({ icon, title, text }) { return <div className="empty-state">{icon}<strong>{title}</strong><span>{text}</span></div>; }
 function Modal({ title, onClose, children }) { return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="modal"><div className="modal-header"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={18} /></button></div>{children}</div></div>; }
 
