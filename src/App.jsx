@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +10,6 @@ import {
   LogOut,
   Plus,
   Search,
-  ShieldCheck,
   Trash2,
   UserPlus,
   Users,
@@ -24,18 +23,27 @@ import { getRememberedUsername, rememberUsername } from "./utils/sessionUtils";
 import { createPersonRecord, personDatabaseKey } from "./utils/peopleUtils";
 import { resetRecordForm } from "./utils/recordFormUtils";
 import { nextDatabaseSeries } from "./utils/recordFormUtils";
-import { sortRecordsByDate } from "./utils/recordSortUtils";
-import { buildRecordExportHtml } from "./utils/exportUtils";
+import { getLatestRecord, sortRecordsByDate } from "./utils/recordSortUtils";
+import { buildIarExportHtml, buildRecordExportHtml } from "./utils/exportUtils";
 import { modeLabel } from "./utils/modeLabelUtils";
 
 const emptyForm = { month: "", day: "", series: "1" };
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
 
 function App() {
   const [user, setUser] = useState(null);
   const [selectedPerson, setSelectedPerson] = useState(null);
   const [mode, setMode] = useState(null);
+  const [showIar, setShowIar] = useState(false);
   const [people, setPeople] = useState([]);
   const [notice, setNotice] = useState(null);
+  const logout = useCallback(() => {
+    sessionStorage.removeItem("pcrsir-user");
+    setUser(null);
+    setSelectedPerson(null);
+    setMode(null);
+    setShowIar(false);
+  }, []);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -45,30 +53,47 @@ function App() {
     }, () => setNotice({ type: "error", text: "Unable to load people. Check your Firebase Realtime Database rules." }));
   }, [user]);
 
+  useEffect(() => {
+    if (!user) return undefined;
+    let lastActivityAt = 0;
+    let timeoutId = window.setTimeout(logout, INACTIVITY_TIMEOUT_MS);
+    const resetInactivityTimer = () => {
+      const now = Date.now();
+      if (now - lastActivityAt < 1000) return;
+      lastActivityAt = now;
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(logout, INACTIVITY_TIMEOUT_MS);
+    };
+    const activityEvents = ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"];
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, resetInactivityTimer, { passive: true }));
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, resetInactivityTimer));
+    };
+  }, [user, logout]);
+
   const login = (person) => {
     sessionStorage.setItem("pcrsir-user", JSON.stringify(person));
     setUser(person);
   };
 
-  const logout = () => {
-    sessionStorage.removeItem("pcrsir-user");
-    setUser(null);
-    setSelectedPerson(null);
-    setMode(null);
-  };
-
   if (!user) return <Login onLogin={login} />;
+  if (showIar) {
+    return <IarWorkspace currentUser={user} onBack={() => setShowIar(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+  }
   if (selectedPerson && mode) {
     return <Workspace person={selectedPerson} mode={mode} onModeChange={setMode} onBack={() => setMode(null)} onDirectory={() => { setSelectedPerson(null); setMode(null); }} notice={notice} setNotice={setNotice} />;
   }
   if (selectedPerson) {
     return <PersonChoice person={selectedPerson} onChoose={setMode} onBack={() => setSelectedPerson(null)} />;
   }
-  return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+  return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onOpenIar={() => setShowIar(true)} onLogout={logout} notice={notice} setNotice={setNotice} />;
 }
 
 function Login({ onLogin }) {
   const [username, setUsername] = useState(() => getRememberedUsername());
+  const [usernameLocked, setUsernameLocked] = useState(() => Boolean(getRememberedUsername()));
   const [digits, setDigits] = useState(["", "", "", ""]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -116,13 +141,12 @@ function Login({ onLogin }) {
   return (
     <main className="login-shell">
       <section className="login-panel">
-        <div className="brand-mark"><ShieldCheck size={23} /></div>
+        <img className="brand-mark" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="National Irrigation Administration logo" />
         <p className="eyebrow">NIA • PCRISR</p>
         <h1>Welcome back.</h1>
         <p className="muted">Sign in to manage your personnel records securely.</p>
         <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="login-form">
-          <label htmlFor="username">Username / ID</label>
-          <input id="username" value={username} onChange={(event) => { setUsername(event.target.value); setDigits(["", "", "", ""]); }} placeholder="Enter your username" autoComplete="username" />
+          {usernameLocked ? <div className="passcode-session"><div><span className="muted small">Signing in as</span><strong>{username}</strong></div><button type="button" className="text-button" onClick={() => { setUsernameLocked(false); setUsername(""); setDigits(["", "", "", ""]); }}>Use another account</button></div> : <><label htmlFor="username">Username / ID</label><input id="username" value={username} onChange={(event) => { setUsername(event.target.value); setDigits(["", "", "", ""]); }} placeholder="Enter your username" autoComplete="username" /> </>}
           <div className="label-row"><label>4-digit passcode</label><span className="muted small">Enter each digit</span></div>
           <div className="passcode-row">
             {digits.map((digit, index) => <input key={index} id={`passcode-${index}`} inputMode="numeric" maxLength="4" value={digit} onChange={(event) => changeDigit(event.target.value, index)} onKeyDown={(event) => event.key === "Backspace" && !digit && previousPasscodeIndex(index, digit) !== index && document.getElementById(`passcode-${index - 1}`)?.focus()} aria-label={`Passcode digit ${index + 1}`} />)}
@@ -143,7 +167,7 @@ function Login({ onLogin }) {
   );
 }
 
-function Directory({ people, currentUser, onSelect, onLogout, notice, setNotice }) {
+function Directory({ people, currentUser, onSelect, onOpenIar, onLogout, notice, setNotice }) {
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState("");
   const [newPerson, setNewPerson] = useState({ name: "" });
@@ -168,13 +192,126 @@ function Directory({ people, currentUser, onSelect, onLogout, notice, setNotice 
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} />
     <main className="page-content">
-      <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div>
+      <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button iar-button" onClick={onOpenIar}>IAR</button><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
       <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people..." /></div><span className="muted small">{filtered.length} people</span></div>
       <section className="people-grid">{filtered.map((person) => <button className="person-card" key={person.id} onClick={() => onSelect(person)}><div className="avatar">{(person.name || person.id).slice(0, 1).toUpperCase()}</div><div className="person-info"><strong>{person.name || person.id}</strong><span>{person.role || "Personnel"}</span><small>@{person.id}</small></div><ArrowRight className="card-arrow" size={18} /></button>)}</section>
       {!filtered.length && <EmptyState icon={<Users />} title="No people found" text="Add a person or try another search." />}
     </main>
     {showAdd && <Modal title="Add a person" onClose={() => setShowAdd(false)}><form className="modal-form" onSubmit={addPerson}><Field label="Full name" value={newPerson.name} onChange={(value) => setNewPerson({ name: value })} placeholder="e.g. Juan Dela Cruz" /><p className="modal-help">PC and RIS access are enabled by default. Login details are only required for the administrator.</p><button className="primary-button wide">Add to directory <Plus size={17} /></button></form></Modal>}
+  </div>;
+}
+
+function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
+  const [tab, setTab] = useState("fillup");
+  const [prNumber, setPrNumber] = useState("");
+  const [records, setRecords] = useState([]);
+  const [selected, setSelected] = useState([]);
+  const [editMode, setEditMode] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const latestRecord = getLatestRecord(records);
+  const nextSeries = nextDatabaseSeries(records);
+  const sortedRecords = [...records].sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  const allSelected = sortedRecords.length > 0 && sortedRecords.every((record) => selected.includes(record.id));
+
+  useEffect(() => onValue(ref(database, "iarRecords"), (snapshot) => {
+    setRecords(Object.entries(snapshot.val() || {}).map(([id, record]) => ({ id, ...record })));
+  }, () => setNotice({ type: "error", text: "Unable to load IAR records. Check your Firebase Realtime Database rules." })), [setNotice]);
+
+  const toggleSelected = (id) => setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  const toggleAll = () => setSelected(allSelected ? [] : sortedRecords.map((record) => record.id));
+
+  const save = async (event) => {
+    event.preventDefault();
+    const normalizedPrNumber = prNumber.trim();
+    if (!/^\d+$/.test(normalizedPrNumber) || !Number.isSafeInteger(Number(normalizedPrNumber)) || Number(normalizedPrNumber) < 1) {
+      setNotice({ type: "error", text: "Enter a valid PR number." });
+      return;
+    }
+
+    setSaving(true);
+    const record = { series: nextSeries, prNumber: normalizedPrNumber, createdAt: Date.now() };
+    try {
+      const recordRef = await push(ref(database, "iarRecords"), record);
+      setRecords((current) => current.some((item) => item.id === recordRef.key) ? current : [...current, { id: recordRef.key, ...record }]);
+      setPrNumber("");
+      setNotice({ type: "success", text: "IAR entry saved successfully." });
+    } catch {
+      setNotice({ type: "error", text: "Could not save the IAR entry. Check your Firebase permissions." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteSelected = async () => {
+    if (!selected.length) return;
+    try {
+      await Promise.all(selected.map((id) => remove(ref(database, `iarRecords/${id}`))));
+      setSelected([]);
+      setNotice({ type: "success", text: "Selected IAR entries deleted." });
+    } catch {
+      setNotice({ type: "error", text: "Could not delete the selected IAR entries." });
+    }
+  };
+
+  const saveEdit = async (event) => {
+    event.preventDefault();
+    const normalizedPrNumber = editing.prNumber.trim();
+    const normalizedSeries = editing.series.trim();
+    if (!/^\d+$/.test(normalizedPrNumber) || !Number.isSafeInteger(Number(normalizedPrNumber)) || Number(normalizedPrNumber) < 1) {
+      setNotice({ type: "error", text: "Enter a valid PR number." });
+      return;
+    }
+    if (!/^\d+$/.test(normalizedSeries) || !Number.isSafeInteger(Number(normalizedSeries)) || Number(normalizedSeries) < 1) {
+      setNotice({ type: "error", text: "Enter a valid series number." });
+      return;
+    }
+    if (records.some((record) => record.id !== editing.id && Number(record.series) === Number(normalizedSeries))) {
+      setNotice({ type: "error", text: "That series number is already in use." });
+      return;
+    }
+
+    setEditSaving(true);
+    try {
+      await update(ref(database, `iarRecords/${editing.id}`), { prNumber: normalizedPrNumber, series: Number(normalizedSeries) });
+      setEditing(null);
+      setNotice({ type: "success", text: "IAR entry updated successfully." });
+    } catch {
+      setNotice({ type: "error", text: "Could not update the IAR entry." });
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const exportIar = () => {
+    const blob = new Blob([buildIarExportHtml(sortedRecords)], { type: "application/vnd.ms-excel" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "IAR-records.xls";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return <div className="app-shell">
+    <Header currentUser={currentUser} onLogout={onLogout} />
+    <main className="page-content workspace">
+      <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button>
+      <div className="workspace-heading"><div><div className="system-title iar"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>IAR</strong><em>PR SERIES TRACKING</em></span></div><h1>IAR entries</h1><p className="muted">Track PR numbers with automatically generated series numbers.</p></div></div>
+      <nav className="tabs" aria-label="IAR sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => { setTab("fillup"); setEditMode(false); setSelected([]); }}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
+      {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+      {tab === "fillup" ? <section className="form-layout"><div className="form-card glass-card">
+        <section className="latest-entry-preview" aria-label="Latest IAR entry"><div><p className="eyebrow">LATEST IAR ENTRY</p><strong>{latestRecord ? <>{latestRecord.series}-{latestRecord.prNumber}</> : "No IAR entries yet"}</strong></div>{latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}</section>
+        <div className="section-title"><div className="icon-tile iar"><ClipboardList size={20} /></div><div><h2>New IAR entry</h2><p className="muted">Enter a PR number; the series is generated automatically.</p></div></div>
+        <form onSubmit={save}><Field label="PR number" type="number" min="1" step="1" required value={prNumber} onChange={setPrNumber} placeholder="e.g. 1234" /><div className="preview"><span>Identifier preview</span><strong>IAR {nextSeries}-{prNumber || "PR"}</strong></div><button className={`primary-button wide save-button iar-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form>
+      </div><div className="tips-card glass-card"><p className="eyebrow">QUICK GUIDE</p><h3>IAR format</h3><div className="format-display">IAR <span>series</span>-<span>PR number</span></div><p className="muted">The series number is generated from the existing IAR records. Enter only the PR number.</p></div></section> : <section className="database-card iar-database-card">
+        <div className="database-toolbar"><div><h2>IAR</h2><span className="sort-hint">Series and PR numbers, newest first</span></div><div className="toolbar-actions iar-database-actions"><span className="muted small">{records.length} entries</span><button className="secondary-button" disabled={!records.length} onClick={exportIar}><Download size={16} /> Export</button>{editMode ? <><label className="iar-select-all"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> Select all</label><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Remove {selected.length ? `(${selected.length})` : ""}</button><button className="secondary-button" onClick={() => { setEditMode(false); setSelected([]); }}>Done</button></> : <button className="secondary-button" disabled={!records.length} onClick={() => setEditMode(true)}><FilePenLine size={16} /> Edit</button>}</div></div>
+        <div className="iar-record-list">{sortedRecords.map((record) => <article className="iar-record" key={record.id}>{editMode && <label className="iar-record-select"><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggleSelected(record.id)} aria-label={`Select IAR series ${record.series}, PR ${record.prNumber}`} /></label>}<div className="iar-record-details"><p className="eyebrow">IAR</p><strong>{record.series}-{record.prNumber}</strong></div><div className="iar-record-actions">{Number.isFinite(Number(record.createdAt)) && <time dateTime={new Date(Number(record.createdAt)).toISOString()}>{new Date(Number(record.createdAt)).toLocaleString()}</time>}{editMode && <button className="secondary-button iar-edit-button" onClick={() => setEditing({ ...record, series: String(record.series), prNumber: String(record.prNumber) })}><FilePenLine size={15} /> Edit</button>}</div></article>)}{!sortedRecords.length && <EmptyState icon={<Database />} title="No IAR entries yet" text="Saved IAR series and PR numbers will appear here." />}</div>
+      </section>}
+    </main>
+    {editing && <Modal title="Edit IAR entry" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><Field label="Series number" type="number" min="1" step="1" required value={editing.series} onChange={(value) => setEditing({ ...editing, series: value })} /><Field label="PR number" type="number" min="1" step="1" required value={editing.prNumber} onChange={(value) => setEditing({ ...editing, prNumber: value })} /><div className="preview"><span>Identifier preview</span><strong>IAR {editing.series}-{editing.prNumber}</strong></div><button className="primary-button wide" disabled={editSaving}>{editSaving ? "Saving..." : "Save changes"} <Check size={17} /></button></form></Modal>}
   </div>;
 }
 
@@ -194,16 +331,20 @@ function Workspace({ person, mode, onModeChange, onBack, onDirectory, notice, se
     <div className="workspace-heading"><div><div className={`system-title ${mode.toLowerCase()}`}><span className="system-title-icon">{mode === "PC" ? <ClipboardList size={28} /> : <Database size={28} />}</span><span><strong>{activeMode.short}</strong><em>{activeMode.title}</em></span></div><h1>{person.name || person.id}</h1><p className="muted">{mode === "PC" ? "Manage IAR identifiers and petty cash records." : "Manage RIS identifiers and requisition records."}</p></div><div className="mode-controls"><div className="mode-switcher" role="group" aria-label="Switch record system"><button className={mode === "PC" ? "active pc" : ""} onClick={() => onModeChange("PC")}>PC</button><button className={mode === "RIS" ? "active ris" : ""} onClick={() => onModeChange("RIS")}>RIS</button></div></div></div>
     <nav className="tabs"><button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
     {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
-    {tab === "fillup" ? <Fillup person={person} mode={mode} setNotice={setNotice} /> : <RecordsDatabase person={person} mode={mode} setNotice={setNotice} />}
+    {tab === "fillup" ? <Fillup person={person} mode={mode} onModeChange={onModeChange} setNotice={setNotice} /> : <RecordsDatabase person={person} mode={mode} setNotice={setNotice} />}
   </main></div>;
 }
 
-function Fillup({ person, mode, setNotice }) {
+function Fillup({ person, mode, onModeChange, setNotice }) {
   const [form, setForm] = useState(emptyForm);
   const [records, setRecords] = useState([]);
   const [saving, setSaving] = useState(false);
-  useEffect(() => onValue(ref(database, `records/${person.id}/${mode}`), (snapshot) => setRecords(Object.entries(snapshot.val() || {}).map(([id, record]) => ({ id, ...record })))), [person.id, mode]);
+  useEffect(() => {
+    setRecords([]);
+    return onValue(ref(database, `records/${person.id}/${mode}`), (snapshot) => setRecords(Object.entries(snapshot.val() || {}).map(([id, record]) => ({ id, ...record }))));
+  }, [person.id, mode]);
   useEffect(() => setForm((current) => ({ ...current, series: String(nextDatabaseSeries(records)) })), [records]);
+  const latestRecord = getLatestRecord(records);
   const save = async (event) => {
     event.preventDefault();
     const error = validateRecordFields(form.month, form.day, form.series);
@@ -214,10 +355,16 @@ function Fillup({ person, mode, setNotice }) {
       await push(ref(database, `records/${person.id}/${mode}`), record);
       setNotice({ type: "success", text: `${mode} record saved successfully.` });
       setForm(resetRecordForm(nextDatabaseSeries([...records, record])));
+      onModeChange(mode === "PC" ? "RIS" : "PC");
     } catch { setNotice({ type: "error", text: "Could not save the record. Check your Firebase permissions." }); }
     finally { setSaving(false); }
   };
-  return <section className="form-layout"><div className="form-card glass-card"><div className="section-title"><div className={`icon-tile ${mode.toLowerCase()}`}>{mode === "PC" ? <ClipboardList size={20} /> : <Database size={20} />}</div><div><h2>New {mode} entry</h2><p className="muted">Enter the parts of the identifier below.</p></div></div><form onSubmit={save}><div className="field-grid"><Field label="Month" type="number" min="1" max="12" value={form.month} onChange={(value) => setForm({ ...form, month: value })} /><Field label="Day" type="number" min="1" max="31" value={form.day} onChange={(value) => setForm({ ...form, day: value })} /><Field label="Series" type="number" min="1" value={form.series} onChange={(value) => setForm({ ...form, series: value })} /></div><div className="preview"><span>Identifier preview</span><strong>{formatRecordId(mode, form.month || "—", form.day || "—", form.series || "—")}</strong></div><button className={`primary-button wide save-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form></div><div className="tips-card glass-card"><p className="eyebrow">QUICK GUIDE</p><h3>{mode === "PC" ? "IAR format" : "RIS format"}</h3><div className="format-display">{mode === "PC" ? "IAR: PC-" : ""}<span>month</span>-<span>day</span>-<span>series</span></div><p className="muted">Series numbers are automatically suggested from existing records with the same month and day.</p><div className="tip-item"><Check size={15} /> Edit or remove records anytime</div><div className="tip-item"><Check size={15} /> Export records to Excel</div></div></section>;
+  return <section className="form-layout"><div className="form-card glass-card">
+    <section className="latest-entry-preview" aria-label={`Latest ${mode} entry`}>
+      <div><p className="eyebrow">LATEST {mode} ENTRY</p><strong>{latestRecord ? latestRecord.identifier : `No ${mode} entries yet`}</strong></div>
+      {latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}
+    </section>
+    <div className="section-title"><div className={`icon-tile ${mode.toLowerCase()}`}>{mode === "PC" ? <ClipboardList size={20} /> : <Database size={20} />}</div><div><h2>New {mode} entry</h2><p className="muted">Enter the parts of the identifier below.</p></div></div><form onSubmit={save}><div className="field-grid"><Field label="Month" type="number" min="1" max="12" value={form.month} onChange={(value) => setForm({ ...form, month: value })} /><Field label="Day" type="number" min="1" max="31" value={form.day} onChange={(value) => setForm({ ...form, day: value })} /><Field label="Series" type="number" min="1" value={form.series} onChange={(value) => setForm({ ...form, series: value })} /></div><div className="preview"><span>Identifier preview</span><strong>{formatRecordId(mode, form.month || "—", form.day || "—", form.series || "—")}</strong></div><button className={`primary-button wide save-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form></div><div className="tips-card glass-card"><p className="eyebrow">QUICK GUIDE</p><h3>{mode === "PC" ? "IAR format" : "RIS format"}</h3><div className="format-display">{mode === "PC" ? "IAR: PC-" : ""}<span>month</span>-<span>day</span>-<span>series</span></div><p className="muted">Series numbers are automatically suggested from existing records with the same month and day.</p><div className="tip-item"><Check size={15} /> Edit or remove records anytime</div><div className="tip-item"><Check size={15} /> Export records to Excel</div></div></section>;
 }
 
 function RecordsDatabase({ person, mode, setNotice }) {
@@ -235,7 +382,7 @@ function RecordsDatabase({ person, mode, setNotice }) {
   return <section className="database-card"><div className="database-toolbar"><div><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search identifiers..." /></div><span className="sort-hint">Sorted by month, day, then series</span></div><div className="toolbar-actions"><button className="secondary-button" onClick={exportExcel}><Download size={16} /> Export Excel</button><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Delete {selected.length ? `(${selected.length})` : ""}</button></div></div><div className="table-wrap"><table><thead><tr><th><input type="checkbox" checked={filtered.length > 0 && selected.length === filtered.length} onChange={toggleAll} /></th><th>Identifier</th><th>Month</th><th>Day</th><th>Series</th><th>Created</th><th /></tr></thead><tbody>{filtered.map((record) => <tr key={record.id}><td><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggle(record.id)} /></td><td><strong>{record.identifier}</strong></td><td>{record.month}</td><td>{record.day}</td><td>{record.series}</td><td>{new Date(record.createdAt).toLocaleDateString()}</td><td><button className="icon-button" title="Edit record" onClick={() => setEditing(record)}><FilePenLine size={16} /></button></td></tr>)}</tbody></table>{!filtered.length && <EmptyState icon={<Database />} title="No records yet" text="Saved identifiers will appear here." />}</div>{editing && <Modal title="Edit record" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><div className="field-grid"><Field label="Month" type="number" value={String(editing.month)} onChange={(value) => setEditing({ ...editing, month: value })} /><Field label="Day" type="number" value={String(editing.day)} onChange={(value) => setEditing({ ...editing, day: value })} /><Field label="Series" type="number" value={String(editing.series)} onChange={(value) => setEditing({ ...editing, series: value })} /></div><div className="preview"><span>Updated identifier</span><strong>{formatRecordId(mode, editing.month, editing.day, editing.series)}</strong></div><button className="primary-button wide">Save changes <Check size={17} /></button></form></Modal>}</section>;
 }
 
-function Header({ currentUser, onLogout }) { return <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><span className="brand-icon"><ShieldCheck size={18} /></span><span>NIA <b>PCRISR</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out"><LogOut size={17} /></button></div></header>; }
+function Header({ currentUser, onLogout }) { return <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>PCRISR</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out"><LogOut size={17} /></button></div></header>; }
 function Field({ label, value, onChange, type = "text", ...props }) { return <label className="field"><span>{label}</span><input type={type} value={value} onChange={(event) => onChange(event.target.value)} {...props} /></label>; }
 function Notice({ notice, onClose }) { return <div className={`notice ${notice.type}`}><span>{notice.text}</span><button onClick={onClose}><X size={15} /></button></div>; }
 function EmptyState({ icon, title, text }) { return <div className="empty-state">{icon}<strong>{title}</strong><span>{text}</span></div>; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortRecordsByDate } from "./recordSortUtils";
+import { getLatestRecord, sortRecordsByDate } from "./recordSortUtils";
 
 describe("record database sorting", () => {
   it("sorts records by month, day, then series", () => {
@@ -16,5 +16,16 @@ describe("record database sorting", () => {
       "second",
       "late"
     ]);
+  });
+
+  it("returns only the most recently created record", () => {
+    const records = [
+      { id: "newest", identifier: "newest", createdAt: 300 },
+      { id: "oldest", identifier: "oldest", createdAt: 100 },
+      { id: "middle", identifier: "middle", createdAt: 200 }
+    ];
+
+    expect(getLatestRecord(records)).toBe(records[0]);
+    expect(getLatestRecord([])).toBeNull();
   });
 });

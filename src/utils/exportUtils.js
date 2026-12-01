@@ -18,3 +18,10 @@ export function buildRecordExportHtml(personName, mode, records) {
     .join("");
   return `<table><tr><td>${escapeHtml(personName)}</td></tr><tr><td>${label}</td></tr>${rows}</table>`;
 }
+
+export function buildIarExportHtml(records) {
+  const rows = records
+    .map((record) => `<tr><td>${escapeHtml(`${record.series}-${record.prNumber}`)}</td></tr>`)
+    .join("");
+  return `<table><thead><tr><th>IAR#</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
