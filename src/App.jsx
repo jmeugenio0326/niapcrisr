@@ -32,6 +32,7 @@ const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
 
 function App() {
   const [user, setUser] = useState(null);
+  const [lockedUser, setLockedUser] = useState(null);
   const [selectedPerson, setSelectedPerson] = useState(null);
   const [mode, setMode] = useState(null);
   const [showIar, setShowIar] = useState(false);
@@ -39,11 +40,20 @@ function App() {
   const [notice, setNotice] = useState(null);
   const logout = useCallback(() => {
     sessionStorage.removeItem("pcrsir-user");
+    setLockedUser(null);
     setUser(null);
     setSelectedPerson(null);
     setMode(null);
     setShowIar(false);
   }, []);
+  const lockSession = useCallback(() => {
+    sessionStorage.removeItem("pcrsir-user");
+    setLockedUser(user);
+    setUser(null);
+    setSelectedPerson(null);
+    setMode(null);
+    setShowIar(false);
+  }, [user]);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -56,13 +66,13 @@ function App() {
   useEffect(() => {
     if (!user) return undefined;
     let lastActivityAt = 0;
-    let timeoutId = window.setTimeout(logout, INACTIVITY_TIMEOUT_MS);
+    let timeoutId = window.setTimeout(lockSession, INACTIVITY_TIMEOUT_MS);
     const resetInactivityTimer = () => {
       const now = Date.now();
       if (now - lastActivityAt < 1000) return;
       lastActivityAt = now;
       window.clearTimeout(timeoutId);
-      timeoutId = window.setTimeout(logout, INACTIVITY_TIMEOUT_MS);
+      timeoutId = window.setTimeout(lockSession, INACTIVITY_TIMEOUT_MS);
     };
     const activityEvents = ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"];
     activityEvents.forEach((eventName) => window.addEventListener(eventName, resetInactivityTimer, { passive: true }));
@@ -71,14 +81,15 @@ function App() {
       window.clearTimeout(timeoutId);
       activityEvents.forEach((eventName) => window.removeEventListener(eventName, resetInactivityTimer));
     };
-  }, [user, logout]);
+  }, [user, lockSession]);
 
   const login = (person) => {
     sessionStorage.setItem("pcrsir-user", JSON.stringify(person));
+    setLockedUser(null);
     setUser(person);
   };
 
-  if (!user) return <Login onLogin={login} />;
+  if (!user) return <Login onLogin={login} lockedUser={lockedUser} />;
   if (showIar) {
     return <IarWorkspace currentUser={user} onBack={() => setShowIar(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
   }
@@ -91,9 +102,9 @@ function App() {
   return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onOpenIar={() => setShowIar(true)} onLogout={logout} notice={notice} setNotice={setNotice} />;
 }
 
-function Login({ onLogin }) {
-  const [username, setUsername] = useState(() => getRememberedUsername());
-  const [usernameLocked, setUsernameLocked] = useState(() => Boolean(getRememberedUsername()));
+function Login({ onLogin, lockedUser }) {
+  const [username, setUsername] = useState(() => lockedUser?.id || getRememberedUsername());
+  const [usernameLocked, setUsernameLocked] = useState(() => Boolean(lockedUser || getRememberedUsername()));
   const [digits, setDigits] = useState(["", "", "", ""]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -139,30 +150,22 @@ function Login({ onLogin }) {
   };
 
   return (
-    <main className="login-shell">
+    <main className={lockedUser ? "login-shell session-locked" : "login-shell"}>
       <section className="login-panel">
         <img className="brand-mark" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="National Irrigation Administration logo" />
         <p className="eyebrow">NIA • PCRISR</p>
-        <h1>Welcome back.</h1>
-        <p className="muted">Sign in to manage your personnel records securely.</p>
+        <h1>{lockedUser ? "Session locked." : "Welcome back."}</h1>
+        <p className="muted login-intro">{lockedUser ? "Enter your passcode to continue." : "Sign in to continue."}</p>
         <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="login-form">
-          {usernameLocked ? <div className="passcode-session"><div><span className="muted small">Signing in as</span><strong>{username}</strong></div><button type="button" className="text-button" onClick={() => { setUsernameLocked(false); setUsername(""); setDigits(["", "", "", ""]); }}>Use another account</button></div> : <><label htmlFor="username">Username / ID</label><input id="username" value={username} onChange={(event) => { setUsername(event.target.value); setDigits(["", "", "", ""]); }} placeholder="Enter your username" autoComplete="username" /> </>}
-          <div className="label-row"><label>4-digit passcode</label><span className="muted small">Enter each digit</span></div>
+          {usernameLocked ? <div className="passcode-session"><div><span className="muted small">{lockedUser ? "Session locked for" : "Signing in as"}</span><strong>{username}</strong></div>{!lockedUser && <button type="button" className="text-button" onClick={() => { setUsernameLocked(false); setUsername(""); setDigits(["", "", "", ""]); }}>Change account</button>}</div> : <><label htmlFor="username">Username / ID</label><input id="username" value={username} onChange={(event) => { setUsername(event.target.value); setDigits(["", "", "", ""]); }} placeholder="Enter your username" autoComplete="username" /> </>}
+          <div className="label-row"><label>4-digit passcode</label></div>
           <div className="passcode-row">
-            {digits.map((digit, index) => <input key={index} id={`passcode-${index}`} type="password" inputMode="numeric" autoComplete={index === 0 ? "one-time-code" : "off"} maxLength="4" value={digit} onChange={(event) => changeDigit(event.target.value, index)} onKeyDown={(event) => event.key === "Backspace" && !digit && previousPasscodeIndex(index, digit) !== index && document.getElementById(`passcode-${index - 1}`)?.focus()} aria-label={`Passcode digit ${index + 1}`} />)}
+            {digits.map((digit, index) => <input key={index} id={`passcode-${index}`} type="password" inputMode="numeric" autoComplete={index === 0 ? "one-time-code" : "off"} maxLength="4" value={digit} onChange={(event) => changeDigit(event.target.value, index)} onKeyDown={(event) => event.key === "Backspace" && !digit && previousPasscodeIndex(index, digit) !== index && document.getElementById(`passcode-${index - 1}`)?.focus()} aria-label={`Passcode digit ${index + 1}`} autoFocus={Boolean(lockedUser && index === 0)} />)}
           </div>
           {error && <p className="form-error">{error}</p>}
-          <button className="primary-button wide" disabled={busy || !username || digits.join("").length !== 4}>{busy ? "Signing in..." : "Sign in"} <ArrowRight size={17} /></button>
+          {!lockedUser && <button className="primary-button wide" disabled={busy || !username || digits.join("").length !== 4}>{busy ? "Signing in..." : "Sign in"} <ArrowRight size={17} /></button>}
         </form>
-        <p className="login-footer">Access is managed through your Firebase Realtime Database.</p>
       </section>
-      <aside className="login-art">
-        <div className="art-glow" />
-        <p className="eyebrow light">PERSONNEL RECORDS SYSTEM</p>
-        <h2>One clear view<br />of your work.</h2>
-        <p>Keep PC and RIS identifiers organized, searchable, and ready to export.</p>
-        <div className="art-stats"><span><strong>PC</strong> IAR tracking</span><span><strong>RIS</strong> Series tracking</span></div>
-      </aside>
     </main>
   );
 }
@@ -299,21 +302,27 @@ function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} />
     <main className="page-content workspace">
-      <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button>
-      <div className="workspace-heading"><div><div className="system-title iar"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>IAR</strong><em>PR SERIES TRACKING</em></span></div><h1>IAR entries</h1><p className="muted">Track PR numbers with automatically generated series numbers.</p></div></div>
+      <div className="workspace-heading iar-workspace-heading"><button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button><div className="system-title iar"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>IAR</strong><em>PR SERIES TRACKING</em></span></div></div>
       <nav className="tabs" aria-label="IAR sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => { setTab("fillup"); setEditMode(false); setSelected([]); }}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
       {tab === "fillup" ? <section className="form-layout single-column"><div className="form-card glass-card">
-        <section className="latest-entry-preview" aria-label="Latest IAR entry"><div><p className="eyebrow">LATEST IAR ENTRY</p><strong>{latestRecord ? <>{latestRecord.series}-{latestRecord.prNumber}</> : "No IAR entries yet"}</strong></div>{latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}</section>
-        <div className="section-title"><div className="icon-tile iar"><ClipboardList size={20} /></div><div><h2>New IAR entry</h2><p className="muted">Enter a PR number; the series is generated automatically.</p></div><GuideButton mode="IAR" onClick={() => setShowGuide(true)} /></div>
-        <form onSubmit={save}><Field label="PR number" type="number" min="1" step="1" required value={prNumber} onChange={setPrNumber} placeholder="e.g. 1234" /><div className="preview"><span>Identifier preview</span><strong>IAR {nextSeries}-{prNumber || "PR"}</strong></div><button className={`primary-button wide save-button iar-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form>
+        <section className="latest-entry-preview" aria-label="Latest IAR entry"><div><p className="eyebrow">LATEST IAR ENTRY</p>{latestRecord ? <IdentifierPreview mode="IAR" series={latestRecord.series} prNumber={latestRecord.prNumber} /> : <strong>No IAR entries yet</strong>}</div>{latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}</section>
+        <div className="section-title"><div className="icon-tile iar"><ClipboardList size={20} /></div><div><h2>New IAR entry</h2></div><GuideButton mode="IAR" onClick={() => setShowGuide(true)} /></div>
+        <form onSubmit={save}><Field label="PR number" type="number" min="1" step="1" required value={prNumber} onChange={setPrNumber} placeholder="e.g. 1234" autoFocus /><div className="preview"><span>Identifier preview</span><IdentifierPreview mode="IAR" series={nextSeries} prNumber={prNumber || "PR"} /></div><button className={`primary-button wide save-button iar-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form>
       </div>{showGuide && <QuickGuide mode="IAR" onClose={() => setShowGuide(false)} />}</section> : <section className="database-card iar-database-card">
         <div className="database-toolbar"><div><h2>IAR</h2><span className="sort-hint">Series and PR numbers, newest first</span></div><div className="toolbar-actions iar-database-actions"><span className="muted small">{records.length} entries</span><button className="secondary-button" disabled={!records.length} onClick={exportIar}><Download size={16} /> Export</button>{editMode ? <><label className="iar-select-all"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> Select all</label><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Remove {selected.length ? `(${selected.length})` : ""}</button><button className="secondary-button" onClick={() => { setEditMode(false); setSelected([]); }}>Done</button></> : <button className="secondary-button" disabled={!records.length} onClick={() => setEditMode(true)}><FilePenLine size={16} /> Edit</button>}</div></div>
         <div className="iar-record-list">{sortedRecords.map((record) => <article className="iar-record" key={record.id}>{editMode && <label className="iar-record-select"><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggleSelected(record.id)} aria-label={`Select IAR series ${record.series}, PR ${record.prNumber}`} /></label>}<div className="iar-record-details"><p className="eyebrow">IAR</p><strong>{record.series}-{record.prNumber}</strong></div><div className="iar-record-actions">{Number.isFinite(Number(record.createdAt)) && <time dateTime={new Date(Number(record.createdAt)).toISOString()}>{new Date(Number(record.createdAt)).toLocaleString()}</time>}{editMode && <button className="secondary-button iar-edit-button" onClick={() => setEditing({ ...record, series: String(record.series), prNumber: String(record.prNumber) })}><FilePenLine size={15} /> Edit</button>}</div></article>)}{!sortedRecords.length && <EmptyState icon={<Database />} title="No IAR entries yet" text="Saved IAR series and PR numbers will appear here." />}</div>
       </section>}
     </main>
-    {editing && <Modal title="Edit IAR entry" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><Field label="Series number" type="number" min="1" step="1" required value={editing.series} onChange={(value) => setEditing({ ...editing, series: value })} /><Field label="PR number" type="number" min="1" step="1" required value={editing.prNumber} onChange={(value) => setEditing({ ...editing, prNumber: value })} /><div className="preview"><span>Identifier preview</span><strong>IAR {editing.series}-{editing.prNumber}</strong></div><button className="primary-button wide" disabled={editSaving}>{editSaving ? "Saving..." : "Save changes"} <Check size={17} /></button></form></Modal>}
+    {editing && <Modal title="Edit IAR entry" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><Field label="Series number" type="number" min="1" step="1" required value={editing.series} onChange={(value) => setEditing({ ...editing, series: value })} /><Field label="PR number" type="number" min="1" step="1" required value={editing.prNumber} onChange={(value) => setEditing({ ...editing, prNumber: value })} /><div className="preview"><span>Identifier preview</span><IdentifierPreview mode="IAR" series={editing.series} prNumber={editing.prNumber} /></div><button className="primary-button wide" disabled={editSaving}>{editSaving ? "Saving..." : "Save changes"} <Check size={17} /></button></form></Modal>}
   </div>;
+}
+
+function IdentifierPreview({ mode, month, day, series, prNumber }) {
+  if (mode === "IAR") {
+    return <strong className="identifier-preview"><span className="series-number">{series}</span><span>-{prNumber}</span></strong>;
+  }
+  return <strong className="identifier-preview">{mode === "PC" ? "IAR: PC-" : "RIS: "}{month}-{day}-<span className="series-number">{series}</span></strong>;
 }
 
 function PersonChoice({ person, onChoose, onBack }) {
@@ -333,8 +342,7 @@ function Workspace({ person, mode, onModeChange, onBack, onDirectory, notice, se
     setNotice({ type: "success", text: `Switched to ${nextMode}.` });
   };
   return <div className="app-shell"><Header currentUser={person} onLogout={onDirectory} /><main className="page-content workspace">
-    <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button>
-    <div className="workspace-heading"><div className="workspace-title-row"><div className={`system-title ${mode.toLowerCase()}`}><span className="system-title-icon">{mode === "PC" ? <ClipboardList size={28} /> : <Database size={28} />}</span><span><strong>{activeMode.short}</strong><em>{activeMode.title}</em></span></div><h1>{person.name || person.id}</h1></div><div className="mode-controls"><div className="mode-switcher" role="group" aria-label="Switch record system"><button className={mode === "PC" ? "active pc" : ""} aria-pressed={mode === "PC"} onClick={() => switchMode("PC")}>PC</button><button className={mode === "RIS" ? "active ris" : ""} aria-pressed={mode === "RIS"} onClick={() => switchMode("RIS")}>RIS</button></div></div></div>
+    <div className="workspace-heading"><button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button><div className="workspace-title-row"><div className={`system-title ${mode.toLowerCase()}`}><span className="system-title-icon">{mode === "PC" ? <ClipboardList size={28} /> : <Database size={28} />}</span><span><strong>{activeMode.short}</strong><em>{activeMode.title}</em></span></div><h1>{person.name || person.id}</h1></div><div className="mode-controls"><div className="mode-switcher" role="group" aria-label="Switch record system"><button className={mode === "PC" ? "active pc" : ""} aria-pressed={mode === "PC"} onClick={() => switchMode("PC")}>PC</button><button className={mode === "RIS" ? "active ris" : ""} aria-pressed={mode === "RIS"} onClick={() => switchMode("RIS")}>RIS</button></div></div></div>
     <nav className="tabs"><button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
     {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
     {tab === "fillup" ? <Fillup person={person} mode={mode} onModeChange={switchMode} setNotice={setNotice} /> : <RecordsDatabase person={person} mode={mode} setNotice={setNotice} />}
@@ -369,10 +377,10 @@ function Fillup({ person, mode, onModeChange, setNotice }) {
   };
   return <section className="form-layout single-column"><div className="form-card glass-card">
     <section className="latest-entry-preview" aria-label={`Latest ${mode} entry`}>
-      <div><p className="eyebrow">LATEST {mode} ENTRY</p><strong>{latestRecord ? latestRecord.identifier : `No ${mode} entries yet`}</strong></div>
+      <div><p className="eyebrow">LATEST {mode} ENTRY</p>{latestRecord ? <IdentifierPreview mode={mode} month={latestRecord.month} day={latestRecord.day} series={latestRecord.series} /> : <strong>No {mode} entries yet</strong>}</div>
       {latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}
     </section>
-    <div className="section-title"><div className={`icon-tile ${mode.toLowerCase()}`}>{mode === "PC" ? <ClipboardList size={20} /> : <Database size={20} />}</div><div><h2>New {mode} entry</h2><p className="muted">Enter the parts of the identifier below.</p></div><GuideButton mode={mode} onClick={() => setShowGuide(true)} /></div><form onSubmit={save}><div className="field-grid"><Field label="Month" type="number" min="1" max="12" value={form.month} onChange={(value) => setForm({ ...form, month: value })} /><Field label="Day" type="number" min="1" max="31" value={form.day} onChange={(value) => setForm({ ...form, day: value })} /><Field label="Series" type="number" min="1" value={form.series} onChange={(value) => setForm({ ...form, series: value })} /></div><div className="preview"><span>Identifier preview</span><strong>{formatRecordId(mode, form.month || "—", form.day || "—", form.series || "—")}</strong></div><button className={`primary-button wide save-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form></div>{showGuide && <QuickGuide mode={mode} onClose={() => setShowGuide(false)} />}</section>;
+    <div className="section-title"><div className={`icon-tile ${mode.toLowerCase()}`}>{mode === "PC" ? <ClipboardList size={20} /> : <Database size={20} />}</div><div><h2>New {mode} entry</h2><p className="muted">Enter the parts of the identifier below.</p></div><GuideButton mode={mode} onClick={() => setShowGuide(true)} /></div><form onSubmit={save}><div className="field-grid"><Field label="Month" type="number" min="1" max="12" value={form.month} onChange={(value) => setForm({ ...form, month: value })} /><Field label="Day" type="number" min="1" max="31" value={form.day} onChange={(value) => setForm({ ...form, day: value })} /><Field label="Series" type="number" min="1" value={form.series} onChange={(value) => setForm({ ...form, series: value })} /></div><div className="preview"><span>Identifier preview</span><IdentifierPreview mode={mode} month={form.month || "—"} day={form.day || "—"} series={form.series || "—"} /></div><button className={`primary-button wide save-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form></div>{showGuide && <QuickGuide mode={mode} onClose={() => setShowGuide(false)} />}</section>;
 }
 
 function RecordsDatabase({ person, mode, setNotice }) {
@@ -387,7 +395,7 @@ function RecordsDatabase({ person, mode, setNotice }) {
   const deleteSelected = async () => { if (!selected.length) return; try { await Promise.all(selected.map((id) => remove(ref(database, `records/${person.id}/${mode}/${id}`)))); setSelected([]); setNotice({ type: "success", text: "Selected records deleted." }); } catch { setNotice({ type: "error", text: "Could not delete selected records." }); } };
   const saveEdit = async (event) => { event.preventDefault(); const error = validateRecordFields(editing.month, editing.day, editing.series); if (error) return setNotice({ type: "error", text: error }); try { await update(ref(database, `records/${person.id}/${mode}/${editing.id}`), { ...editing, month: Number(editing.month), day: Number(editing.day), series: Number(editing.series), identifier: formatRecordId(mode, editing.month, editing.day, editing.series) }); setEditing(null); setNotice({ type: "success", text: "Record updated successfully." }); } catch { setNotice({ type: "error", text: "Could not update the record." }); } };
   const exportExcel = () => { const blob = new Blob([buildRecordExportHtml(person.name || person.id, mode, filtered)], { type: "application/vnd.ms-excel" }); const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${person.id}-${mode}-records.xls`; anchor.click(); URL.revokeObjectURL(url); };
-  return <section className="database-card"><div className="database-toolbar"><div><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search identifiers..." /></div><span className="sort-hint">Sorted by month, day, then series</span></div><div className="toolbar-actions"><button className="secondary-button" onClick={exportExcel}><Download size={16} /> Export Excel</button><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Delete {selected.length ? `(${selected.length})` : ""}</button></div></div><div className="table-wrap"><table><thead><tr><th><input type="checkbox" checked={filtered.length > 0 && selected.length === filtered.length} onChange={toggleAll} /></th><th>Identifier</th><th>Month</th><th>Day</th><th>Series</th><th>Created</th><th /></tr></thead><tbody>{filtered.map((record) => <tr key={record.id}><td><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggle(record.id)} /></td><td><strong>{record.identifier}</strong></td><td>{record.month}</td><td>{record.day}</td><td>{record.series}</td><td>{new Date(record.createdAt).toLocaleDateString()}</td><td><button className="icon-button" title="Edit record" onClick={() => setEditing(record)}><FilePenLine size={16} /></button></td></tr>)}</tbody></table>{!filtered.length && <EmptyState icon={<Database />} title="No records yet" text="Saved identifiers will appear here." />}</div>{editing && <Modal title="Edit record" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><div className="field-grid"><Field label="Month" type="number" value={String(editing.month)} onChange={(value) => setEditing({ ...editing, month: value })} /><Field label="Day" type="number" value={String(editing.day)} onChange={(value) => setEditing({ ...editing, day: value })} /><Field label="Series" type="number" value={String(editing.series)} onChange={(value) => setEditing({ ...editing, series: value })} /></div><div className="preview"><span>Updated identifier</span><strong>{formatRecordId(mode, editing.month, editing.day, editing.series)}</strong></div><button className="primary-button wide">Save changes <Check size={17} /></button></form></Modal>}</section>;
+  return <section className="database-card"><div className="database-toolbar"><div><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search identifiers..." /></div><span className="sort-hint">Sorted by month, day, then series</span></div><div className="toolbar-actions"><button className="secondary-button" onClick={exportExcel}><Download size={16} /> Export Excel</button><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Delete {selected.length ? `(${selected.length})` : ""}</button></div></div><div className="table-wrap"><table><thead><tr><th><input type="checkbox" checked={filtered.length > 0 && selected.length === filtered.length} onChange={toggleAll} /></th><th>Identifier</th><th>Month</th><th>Day</th><th>Series</th><th>Created</th><th /></tr></thead><tbody>{filtered.map((record) => <tr key={record.id}><td><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggle(record.id)} /></td><td><strong>{record.identifier}</strong></td><td>{record.month}</td><td>{record.day}</td><td>{record.series}</td><td>{new Date(record.createdAt).toLocaleDateString()}</td><td><button className="icon-button" title="Edit record" onClick={() => setEditing(record)}><FilePenLine size={16} /></button></td></tr>)}</tbody></table>{!filtered.length && <EmptyState icon={<Database />} title="No records yet" text="Saved identifiers will appear here." />}</div>{editing && <Modal title="Edit record" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><div className="field-grid"><Field label="Month" type="number" value={String(editing.month)} onChange={(value) => setEditing({ ...editing, month: value })} /><Field label="Day" type="number" value={String(editing.day)} onChange={(value) => setEditing({ ...editing, day: value })} /><Field label="Series" type="number" value={String(editing.series)} onChange={(value) => setEditing({ ...editing, series: value })} /></div><div className="preview"><span>Updated identifier</span><IdentifierPreview mode={mode} month={editing.month} day={editing.day} series={editing.series} /></div><button className="primary-button wide">Save changes <Check size={17} /></button></form></Modal>}</section>;
 }
 
 function Header({ currentUser, onLogout }) { return <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>PCRISR</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out"><LogOut size={17} /></button></div></header>; }

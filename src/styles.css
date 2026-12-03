@@ -18,7 +18,7 @@
 .system-title{display:inline-flex;align-items:center;gap:13px;margin-bottom:14px;padding:13px 17px;border-radius:15px;border:1px solid #ffffffd9;box-shadow:0 10px 24px #274d8c14;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}.system-title.pc{background:#eef3ffb8;color:var(--blue)}.system-title.ris{background:#e8f8f2b8;color:var(--green)}.system-title-icon{width:50px;height:50px;display:grid;place-items:center;border-radius:13px;background:#ffffffa8}.system-title span:last-child{display:flex;flex-direction:column;gap:2px}.system-title strong{font-family:"Space Grotesk";font-size:27px;line-height:1}.system-title em{font-style:normal;font-size:12px;letter-spacing:.1em;font-weight:700;opacity:.78}
 
 body{position:relative;isolation:isolate;min-height:100vh;background:#f6f8fc}
-body::before{content:"";position:fixed;inset:-10px;z-index:-1;pointer-events:none;background:linear-gradient(135deg,#f6f8fcbb,#f6f8fce8),url("./assets/niapcrisr.jpg") center/cover no-repeat;filter:blur(8px);transform:scale(1.02)}
+body::before{content:"";position:fixed;inset:-10px;z-index:-1;pointer-events:none;background:linear-gradient(135deg,rgba(5,24,39,.72),rgba(8,37,59,.62)),url("./assets/pcrsir-system-background.jpg") center/cover no-repeat;filter:blur(8px) saturate(.72);transform:scale(1.02)}
 .login-shell{background:#ffffffa8;backdrop-filter:blur(1px)}
 img.brand-mark{background:transparent;object-fit:contain;border-radius:0;box-shadow:none}
 img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
@@ -68,9 +68,50 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .guide-button{display:grid;place-items:center;flex:none;width:38px;height:38px;margin-left:auto;border:1px solid #ffffffd9;border-radius:50%;background:#ffffffb8;color:var(--blue);font-size:19px;font-weight:700;box-shadow:0 6px 16px #274d8c12;transition:transform .18s ease,box-shadow .18s ease,background .18s ease}
 .guide-button:hover{background:#fff;box-shadow:0 8px 20px #274d8c20;transform:translateY(-1px)}
 .guide-button:active{transform:scale(.96)}
+.login-shell.session-locked{grid-template-columns:1fr;place-items:center;min-height:100vh;padding:24px}
+.session-locked .login-panel{width:min(440px,100%);margin:0;padding:40px 32px;border:1px solid #ffffffd9;border-radius:18px;background:#ffffffd9;box-shadow:0 18px 50px #17233b1c;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .guide-button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 .guide-button.ris,.guide-button.iar{color:var(--green)}
 .quick-guide-content h3{font-family:"Space Grotesk";font-size:18px;margin:0}
 .quick-guide-content .format-display{margin-top:16px}
 .quick-guide-content .muted{margin:0}
+.login-shell{min-height:100vh;min-height:100svh;grid-template-columns:1fr;place-items:center;padding:24px;background:linear-gradient(135deg,#092940b3,#143653a8)}
+.login-shell .login-panel{width:min(420px,100%);margin:0;padding:clamp(24px,5vw,40px);border:1px solid #ffffffd9;border-radius:20px;background:#ffffffed;box-shadow:0 18px 50px #17233b18;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);text-align:center}
+.login-shell .brand-mark{display:block;width:68px;height:68px;margin:0 auto 18px}
+.login-panel h1{font-size:clamp(28px,6vw,34px);margin-bottom:8px}
+.login-intro{margin:0}
+.login-shell .login-form{margin-top:28px;text-align:left}
+.login-shell .passcode-session{justify-content:center;flex-direction:column;gap:5px;margin:0 0 22px;padding:0;border:0;background:transparent;text-align:center}
+.login-shell .passcode-session>div{gap:2px}
+.login-shell .passcode-session strong{font-size:15px}
+.login-shell .label-row{justify-content:center;margin-top:22px}
+.login-shell .passcode-row{justify-content:center;gap:clamp(8px,2.4vw,14px)}
+.login-shell .passcode-row input{width:clamp(48px,15vw,64px);height:clamp(48px,15vw,64px);flex:0 1 clamp(48px,15vw,64px)}
+.login-shell .primary-button.wide{min-height:50px;margin-top:24px}
+.session-locked .login-form{margin-top:28px}
+@media(max-width:520px){.login-shell{padding:16px}.login-shell .login-panel{width:100%;padding:26px 22px}.login-shell .brand-mark{width:60px;height:60px}.login-shell .login-form{margin-top:24px}}
+.latest-entry-preview .identifier-preview{display:inline-flex;align-items:baseline;gap:.06em;font-size:24px;line-height:1.2}
+.preview .identifier-preview{display:inline-flex;align-items:baseline;gap:.06em;font-size:clamp(22px,7vw,30px);line-height:1.2;letter-spacing:-.04em}
+.identifier-preview .series-number{display:inline-block;font-size:1.75em;line-height:.9;letter-spacing:-.07em;font-weight:700}
+.latest-entry-preview .identifier-preview .series-number{font-size:1.8em}
+.preview .identifier-preview .series-number{font-size:1em;letter-spacing:inherit;color:var(--ink)}
+@media(max-width:520px){.latest-entry-preview .identifier-preview{font-size:21px}.preview .identifier-preview{font-size:clamp(20px,7vw,26px)}}
+.page-content .page-heading h1,.page-content .workspace-heading h1,.choice-heading h1{color:#f5f8ff}
+.page-content .page-heading .muted,.page-content .workspace-heading .muted,.choice-heading .muted{color:#d2dced}
+.page-content .page-heading .eyebrow,.choice-heading .eyebrow{color:#a9c6ff}
+.page-content .tabs{border-color:#ffffff55}
+.page-content .tabs button{color:#c7d3e4}
+.page-content .tabs button:hover{color:#fff}
+.page-content .tabs button.active{color:#a9c6ff;border-color:#a9c6ff}
+.page-content .toolbar{padding:10px 14px;border:1px solid #ffffffc4;border-radius:12px;background:#ffffffdf;box-shadow:0 10px 28px #081c2c24}
+.page-content>.empty-state{border:1px solid #ffffffd9;border-radius:16px;background:#ffffffed}
+.form-card,.tips-card,.database-card{background:#ffffffeb}
+.glass-card{background:linear-gradient(135deg,#fffffff0,#ffffffd9)}
+.workspace-heading{display:flex;flex-direction:row;align-items:center;gap:18px;flex-wrap:nowrap}
+.workspace-heading>.back-button{flex:none;margin:0}
+.workspace-heading .workspace-title-row{flex:1;min-width:0;gap:14px}
+.workspace-heading .workspace-title-row .system-title,.iar-workspace-heading>.system-title{flex:none;margin:0}
+.workspace-heading .workspace-title-row h1{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:clamp(22px,2.4vw,34px)}
+.workspace-heading .mode-controls{flex:none;margin-left:auto}
+@media(max-width:800px){.workspace-heading{flex-direction:row;align-items:center;flex-wrap:wrap}.workspace-heading .workspace-title-row{order:2;flex:1 1 100%}.workspace-heading .mode-controls{order:3;margin-left:0}.workspace-heading .back-button{order:1}.iar-workspace-heading>.system-title{order:2}}
 @media(prefers-reduced-motion:reduce){.guide-button{transition:none}}
