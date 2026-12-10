@@ -3,6 +3,10 @@ export function formatRecordId(type, month, day, series) {
   return `${prefix}${month}-${day}-${series}`;
 }
 
+export function matchesSearchQuery(value, query) {
+  return String(value ?? "").toLowerCase().includes(query.trim().toLowerCase());
+}
+
 export function normalizeSeries(value) {
   const parsed = Number.parseInt(String(value), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;

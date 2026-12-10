@@ -41,6 +41,9 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .iar-record-details{flex:1;min-width:0}
 .iar-record-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .iar-edit-button{padding:8px 10px;font-size:12px}
+.database-search{display:flex;align-items:center;gap:8px}
+.database-search .search-box{width:260px}
+.database-search .secondary-button{padding:9px 12px}
 @media(max-width:520px){.iar-record{flex-wrap:wrap}.iar-record-actions{flex:1;flex-wrap:wrap}.iar-record-actions time{width:100%}}
 .mode-switcher{gap:4px;padding:5px;border-radius:13px}
 .mode-switcher button{min-width:72px;min-height:48px;padding:12px 16px;border-radius:9px;font-size:14px}
@@ -63,6 +66,7 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .notice.error{background:#fff0f1f2}
 @keyframes notice-enter{from{opacity:0;translate:0 -8px}to{opacity:1;translate:0 0}}
 @media(max-width:800px){.workspace-title-row{flex-wrap:wrap;gap:12px}}
+@media(max-width:800px){.database-toolbar .database-search{width:100%}.database-search .search-box{flex:1;width:auto;min-width:0}}
 @media(prefers-reduced-motion:reduce){.mode-switcher button,.notice{transition:none;animation:none}}
 .form-layout.single-column{grid-template-columns:1fr}
 .guide-button{display:grid;place-items:center;flex:none;width:38px;height:38px;margin-left:auto;border:1px solid #ffffffd9;border-radius:50%;background:#ffffffb8;color:var(--blue);font-size:19px;font-weight:700;box-shadow:0 6px 16px #274d8c12;transition:transform .18s ease,box-shadow .18s ease,background .18s ease}
@@ -90,6 +94,40 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .login-shell .primary-button.wide{min-height:50px;margin-top:24px}
 .session-locked .login-form{margin-top:28px}
 @media(max-width:520px){.login-shell{padding:16px}.login-shell .login-panel{width:100%;padding:26px 22px}.login-shell .brand-mark{width:60px;height:60px}.login-shell .login-form{margin-top:24px}}
+.login-shell{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;min-height:100vh;min-height:100svh;padding:24px;background:linear-gradient(135deg,#092940b3,#143653a8)}
+.login-shell .login-panel{width:min(495px,100%);margin:0;padding:clamp(24px,5vw,38px);border:1px solid #9de8e285;border-radius:22px;background:linear-gradient(145deg,#071622ef,#0a1a2def);box-shadow:0 18px 55px #0008,0 0 34px #66dbe13d,inset 0 1px #ffffff38;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#f4f9ff;text-align:center}
+.login-shell .brand-mark{display:block;width:68px;height:68px;margin:0 auto 18px}
+.login-shell .login-panel .eyebrow{color:#8fe5c4}
+.login-shell .login-panel h1{color:#f4f9ff}
+.login-shell .login-intro{color:#bccbd8}
+.login-shell .login-form{margin-top:28px;text-align:left}
+.login-shell .login-form label{color:#dce7f1}
+.login-shell .passcode-session{justify-content:center;flex-direction:column;gap:5px;margin:0 0 22px;padding:0;border:0;background:transparent;text-align:center}
+.login-shell .passcode-session>div{gap:2px}
+.login-shell .passcode-session .muted{color:#aabac9}
+.login-shell .passcode-session strong{font-size:15px;color:#f4f9ff}
+.login-shell .text-button{color:#8fe5c4}
+.login-shell .label-row{justify-content:center;margin-top:22px}
+.login-shell .passcode-row{justify-content:center;gap:clamp(8px,2.4vw,14px)}
+.login-shell .passcode-row input{width:clamp(48px,15vw,64px);height:clamp(48px,15vw,64px);flex:0 1 clamp(48px,15vw,64px);background:#f5f8fc}
+.login-shell .primary-button{background:#168c68}
+.login-shell .primary-button:hover{background:#0d7254}
+.login-shell .primary-button.wide{min-height:50px;margin-top:24px}
+.login-shell .form-error{color:#ff929a}
+.login-footer{display:flex;justify-content:center;margin:0;color:#dce7f1}
+.login-footer img{display:block;width:min(180px,48vw);height:auto;border:1px solid #8ce2d080;border-radius:12px;box-shadow:0 8px 24px #0006}
+.developer-modal-backdrop{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:20px;background:#06121de0;backdrop-filter:blur(8px)}
+.developer-modal{position:relative;width:min(430px,100%);padding:26px 24px 22px;border:1px solid #93e8c880;border-radius:24px;background:linear-gradient(145deg,#00190f,#031d13 55%,#00130c);box-shadow:0 20px 70px #0009,0 0 32px #31dc7a24}
+.developer-modal>img{display:block;width:100%;max-height:55vh;object-fit:contain;border-radius:12px}
+.developer-modal-icon-close{position:absolute;top:15px;right:15px;z-index:1;display:grid;place-items:center;width:40px;height:40px;border:1px solid #b7efd344;border-radius:50%;background:#092519;color:#d9f4e3;transition:background .18s ease,transform .18s ease}
+.developer-modal-icon-close:hover{background:#123a27;transform:scale(1.05)}
+.developer-modal-close{width:100%;min-height:52px;margin-top:20px;border:1px solid #6ed38955;border-radius:999px;background:#071d12;color:#f0fff2;font-size:15px;font-weight:700;letter-spacing:.04em;transition:background .18s ease,transform .18s ease}
+.developer-modal-close:hover{background:#103321;transform:translateY(-1px)}
+.developer-modal-icon-close:focus-visible,.developer-modal-close:focus-visible,.about-button:focus-visible{outline:2px solid #8fe5c4;outline-offset:3px}
+@media(max-width:520px){.login-shell{padding:18px}.login-shell .login-panel{width:100%;padding:26px 22px}.login-shell .brand-mark{width:60px;height:60px}.login-shell .login-form{margin-top:24px}.developer-modal{padding:24px 18px 18px}.developer-modal-icon-close{top:12px;right:12px;width:36px;height:36px}.developer-modal-close{margin-top:16px}}
+@keyframes passcode-shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.login-shell .passcode-row.invalid-attempt{animation:passcode-shake .42s ease-in-out}
+@media(prefers-reduced-motion:reduce){.login-shell .passcode-row.invalid-attempt{animation:none}}
 .latest-entry-preview .identifier-preview{display:inline-flex;align-items:baseline;gap:.06em;font-size:24px;line-height:1.2}
 .preview .identifier-preview{display:inline-flex;align-items:baseline;gap:.06em;font-size:clamp(22px,7vw,30px);line-height:1.2;letter-spacing:-.04em}
 .identifier-preview .series-number{display:inline-block;font-size:1.75em;line-height:.9;letter-spacing:-.07em;font-weight:700}
