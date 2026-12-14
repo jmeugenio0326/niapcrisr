@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,8 +25,9 @@ import { createPersonRecord, personDatabaseKey } from "./utils/peopleUtils";
 import { resetRecordForm } from "./utils/recordFormUtils";
 import { nextDatabaseSeries } from "./utils/recordFormUtils";
 import { getLatestRecord, sortRecordsByDate } from "./utils/recordSortUtils";
-import { buildIarExportHtml, buildRecordExportHtml } from "./utils/exportUtils";
+import { buildIarExportHtml, buildPoReportHtml, buildRecordExportHtml } from "./utils/exportUtils";
 import { modeLabel } from "./utils/modeLabelUtils";
+import { formatPoReportDatabaseDate, formatPoReportDate, getLocalDateInputValue } from "./utils/poReportUtils";
 import developerCredit from "./assets/developer-credit.jpg";
 
 const emptyForm = { month: "", day: "", series: "1" };
@@ -38,6 +39,7 @@ function App() {
   const [selectedPerson, setSelectedPerson] = useState(null);
   const [mode, setMode] = useState(null);
   const [showIar, setShowIar] = useState(false);
+  const [showPoReport, setShowPoReport] = useState(false);
   const [people, setPeople] = useState([]);
   const [notice, setNotice] = useState(null);
   const logout = useCallback(() => {
@@ -47,6 +49,7 @@ function App() {
     setSelectedPerson(null);
     setMode(null);
     setShowIar(false);
+    setShowPoReport(false);
   }, []);
   const lockSession = useCallback(() => {
     sessionStorage.removeItem("pcrsir-user");
@@ -55,6 +58,7 @@ function App() {
     setSelectedPerson(null);
     setMode(null);
     setShowIar(false);
+    setShowPoReport(false);
   }, [user]);
 
   useEffect(() => {
@@ -95,13 +99,16 @@ function App() {
   if (showIar) {
     return <IarWorkspace currentUser={user} onBack={() => setShowIar(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
   }
+  if (showPoReport) {
+    return <PoReportWorkspace currentUser={user} onBack={() => setShowPoReport(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+  }
   if (selectedPerson && mode) {
     return <Workspace person={selectedPerson} mode={mode} onModeChange={setMode} onBack={() => setMode(null)} onDirectory={() => { setSelectedPerson(null); setMode(null); }} notice={notice} setNotice={setNotice} />;
   }
   if (selectedPerson) {
     return <PersonChoice person={selectedPerson} onChoose={setMode} onBack={() => setSelectedPerson(null)} />;
   }
-  return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onOpenIar={() => setShowIar(true)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+  return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onLogout={logout} notice={notice} setNotice={setNotice} />;
 }
 
 function Login({ onLogin, lockedUser }) {
@@ -181,7 +188,7 @@ function Login({ onLogin, lockedUser }) {
   );
 }
 
-function Directory({ people, currentUser, onSelect, onOpenIar, onLogout, notice, setNotice }) {
+function Directory({ people, currentUser, onSelect, onOpenIar, onOpenPoReport, onLogout, notice, setNotice }) {
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState("");
   const [newPerson, setNewPerson] = useState({ name: "" });
@@ -206,13 +213,124 @@ function Directory({ people, currentUser, onSelect, onOpenIar, onLogout, notice,
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} />
     <main className="page-content">
-      <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button iar-button" onClick={onOpenIar}>IAR</button><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
+      <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button po-report-button" onClick={onOpenPoReport}>PO REPORT</button><button className="primary-button iar-button" onClick={onOpenIar}>IAR</button><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
       <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people..." /></div><span className="muted small">{filtered.length} people</span></div>
       <section className="people-grid">{filtered.map((person) => <button className="person-card" key={person.id} onClick={() => onSelect(person)}><div className="avatar">{(person.name || person.id).slice(0, 1).toUpperCase()}</div><div className="person-info"><strong>{person.name || person.id}</strong><span>{person.role || "Personnel"}</span><small>@{person.id}</small></div><ArrowRight className="card-arrow" size={18} /></button>)}</section>
       {!filtered.length && <EmptyState icon={<Users />} title="No people found" text="Add a person or try another search." />}
     </main>
     {showAdd && <Modal title="Add a person" onClose={() => setShowAdd(false)}><form className="modal-form" onSubmit={addPerson}><Field label="Full name" value={newPerson.name} onChange={(value) => setNewPerson({ name: value })} placeholder="e.g. Juan Dela Cruz" /><p className="modal-help">PC and RIS access are enabled by default. Login details are only required for the administrator.</p><button className="primary-button wide">Add to directory <Plus size={17} /></button></form></Modal>}
+  </div>;
+}
+
+function PoReportWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
+  const [tab, setTab] = useState("fillup");
+  const [reportDate, setReportDate] = useState(getLocalDateInputValue());
+  const [purchaseOrders, setPurchaseOrders] = useState([""]);
+  const [reportGroups, setReportGroups] = useState({});
+  const [previewReport, setPreviewReport] = useState(null);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const printFrame = useRef(null);
+  const databaseDate = formatPoReportDatabaseDate(new Date());
+  const headerUrl = new URL(`${import.meta.env.BASE_URL}po-report-header.png`, window.location.origin).href;
+  const footerUrl = new URL(`${import.meta.env.BASE_URL}po-report-footer.png`, window.location.origin).href;
+  const reports = Object.entries(reportGroups).flatMap(([savedDate, savedReports]) =>
+    Object.entries(savedReports || {}).map(([id, report]) => ({ id, ...report, databaseDate: savedDate }))
+  ).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  const previewHtml = previewReport ? buildPoReportHtml(previewReport, headerUrl, footerUrl) : "";
+
+  useEffect(() => onValue(ref(database, "poReports"), (snapshot) => {
+    setReportGroups(snapshot.val() || {});
+  }, () => setNotice({ type: "error", text: "Unable to load PO reports. Check your Firebase Realtime Database rules." })), [setNotice]);
+
+  const setPurchaseOrder = (index, value) => {
+    setPurchaseOrders((current) => current.map((item, itemIndex) => itemIndex === index ? value : item));
+  };
+  const addPurchaseOrder = () => setPurchaseOrders((current) => [...current, ""]);
+  const removePurchaseOrder = (index) => setPurchaseOrders((current) => current.length === 1
+    ? [""]
+    : current.filter((_, itemIndex) => itemIndex !== index));
+
+  const reportFromForm = () => ({
+    reportDate,
+    purchaseOrders: purchaseOrders.map((purchaseOrder) => purchaseOrder.trim()).filter(Boolean)
+  });
+
+  const save = async (event) => {
+    event.preventDefault();
+    const report = reportFromForm();
+    if (!report.reportDate) {
+      setNotice({ type: "error", text: "Choose a report date." });
+      return;
+    }
+    if (!report.purchaseOrders.length) {
+      setNotice({ type: "error", text: "Enter at least one purchase order." });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const savedReport = { ...report, createdAt: Date.now() };
+      await push(ref(database, `poReports/${databaseDate}`), savedReport);
+      setPurchaseOrders([""]);
+      setNotice({ type: "success", text: "PO report saved successfully." });
+    } catch {
+      setNotice({ type: "error", text: "Could not save the PO report. Check your Firebase permissions." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const printReport = (report) => {
+    if (!report.reportDate || !report.purchaseOrders?.length) {
+      setNotice({ type: "error", text: "Choose a report date and enter at least one purchase order before printing." });
+      return;
+    }
+    setPreviewReady(false);
+    setPreviewReport(report);
+  };
+
+  const printPreview = () => {
+    const previewWindow = printFrame.current?.contentWindow;
+    if (!previewWindow || !previewReady) {
+      setNotice({ type: "error", text: "The PO report preview is not ready to print yet." });
+      return;
+    }
+    previewWindow.focus();
+    previewWindow.print();
+  };
+
+  const deleteReport = async (report) => {
+    try {
+      await remove(ref(database, `poReports/${report.databaseDate}/${report.id}`));
+      setNotice({ type: "success", text: "PO report deleted." });
+    } catch {
+      setNotice({ type: "error", text: "Could not delete the PO report." });
+    }
+  };
+
+  return <div className="app-shell">
+    <Header currentUser={currentUser} onLogout={onLogout} />
+    <main className="page-content workspace">
+      <div className="workspace-heading po-report-workspace-heading"><button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button><div className="system-title po-report"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>PO REPORT</strong><em>PURCHASE ORDER SUBMISSION</em></span></div></div>
+      <nav className="tabs" aria-label="PO report sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
+      {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+      {tab === "fillup" ? <section className="form-layout single-column"><div className="form-card glass-card po-report-form-card">
+        <div className="section-title"><div className="icon-tile po-report"><ClipboardList size={20} /></div><div><h2>New PO report</h2><p className="muted">Set the report date and enter each purchase order.</p></div></div>
+        <form onSubmit={save}>
+          <Field label="Report date" type="date" required value={reportDate} onChange={setReportDate} />
+          <div className="po-input-heading"><strong>Purchase orders</strong><span>Saved in database: {databaseDate}</span></div>
+          <div className="po-input-list">{purchaseOrders.map((purchaseOrder, index) => <div className="po-input-row" key={index}><span className="po-input-number">{index + 1}.</span><Field label={`PO #${index + 1}`} value={purchaseOrder} onChange={(value) => setPurchaseOrder(index, value)} placeholder="e.g. 2026-10-383 POA-2026-063" /><button className="icon-button po-remove-button" type="button" onClick={() => removePurchaseOrder(index)} aria-label={`Remove PO ${index + 1}`}><X size={17} /></button></div>)}</div>
+          <button className="secondary-button po-add-button" type="button" onClick={addPurchaseOrder}><Plus size={16} /> Add another PO</button>
+          <div className="po-report-form-actions"><button className="secondary-button" type="button" onClick={() => printReport(reportFromForm())}>Preview / Print</button><button className={`primary-button po-report-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save report"} <Check size={17} /></button></div>
+        </form>
+      </div></section> : <section className="database-card po-report-database-card">
+        <div className="database-toolbar"><div><h2>PO reports</h2><span className="sort-hint">Grouped by save date; today: {databaseDate}</span></div><span className="muted small">{reports.length} reports</span></div>
+        <div className="po-report-list">{reports.map((report) => <article className="po-report-record" key={`${report.databaseDate}-${report.id}`}><div className="po-report-record-details"><p className="eyebrow">REPORT DATE</p><strong>{formatPoReportDate(report.reportDate)}</strong><span>Saved {report.databaseDate} · {report.purchaseOrders?.length || 0} purchase orders</span></div><ol>{(report.purchaseOrders || []).slice(0, 3).map((purchaseOrder, index) => <li key={`${report.id}-${index}`}>{purchaseOrder}</li>)}{report.purchaseOrders?.length > 3 && <li className="po-more-items">and {report.purchaseOrders.length - 3} more</li>}</ol><div className="po-report-record-actions"><button className="secondary-button" onClick={() => printReport(report)}>Preview / Print</button><button className="danger-button" onClick={() => deleteReport(report)} aria-label={`Delete PO report dated ${formatPoReportDate(report.reportDate)}`}><Trash2 size={16} /></button></div></article>)}{!reports.length && <EmptyState icon={<Database />} title="No PO reports yet" text="Saved reports will appear here." />}</div>
+      </section>}
+    </main>
+    {previewReport && <Modal title="PO report print preview" className="po-preview-modal" onClose={() => setPreviewReport(null)}><iframe ref={printFrame} className="po-preview-frame" srcDoc={previewHtml} title={`Print preview for PO report dated ${formatPoReportDate(previewReport.reportDate)}`} onLoad={() => setPreviewReady(true)} /><div className="po-preview-actions"><button className="secondary-button" onClick={() => setPreviewReport(null)}>Close preview</button><button className="primary-button po-report-button" disabled={!previewReady} onClick={printPreview}><Download size={16} /> Print / Save as PDF</button></div></Modal>}
   </div>;
 }
 
@@ -462,6 +580,6 @@ function Notice({ notice, onClose }) {
   return <div className={`notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"} aria-live={notice.type === "error" ? "assertive" : "polite"}><span>{notice.text}</span><button onClick={onClose} aria-label="Dismiss notification"><X size={15} /></button></div>;
 }
 function EmptyState({ icon, title, text }) { return <div className="empty-state">{icon}<strong>{title}</strong><span>{text}</span></div>; }
-function Modal({ title, onClose, children }) { return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></div>{children}</div></div>; }
+function Modal({ title, onClose, children, className = "" }) { return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></div>{children}</div></div>; }
 
 export default App;

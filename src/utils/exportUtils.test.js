@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildIarExportHtml, buildRecordExportHtml, exportIdentifier } from "./exportUtils";
+import { buildIarExportHtml, buildPoReportHtml, buildRecordExportHtml, exportIdentifier } from "./exportUtils";
 
 describe("record export format", () => {
   it("exports a PC identifier without the display prefix", () => {
@@ -31,5 +31,42 @@ describe("record export format", () => {
 
   it("escapes IAR export values", () => {
     expect(buildIarExportHtml([{ series: 1, prNumber: "<123>" }])).toContain("&lt;123&gt;");
+  });
+
+  it("builds a printable PO letter with the selected date and a consecutively numbered PO list", () => {
+    const html = buildPoReportHtml({
+      reportDate: "2026-12-14",
+      purchaseOrders: ["2026-10-383 POA-2026-063", "2026-10-404 POA-2026-061"]
+    }, "https://example.test/header.png", "https://example.test/footer.png");
+
+    expect(html).toContain("@page { size: A4; margin: 0; }");
+    expect(html).toContain('src="https://example.test/header.png"');
+    expect(html).toContain('src="https://example.test/footer.png"');
+    expect(html).toContain("December 14, 2026");
+    expect(html).toContain("CY 2026 PO");
+    expect(html).toContain("<li>PO # 2026-10-383 POA-2026-063</li>");
+    expect(html.indexOf("PO # 2026-10-383")).toBeLessThan(html.indexOf("PO # 2026-10-404"));
+    expect(html).toContain("For your file &amp; ready reference.");
+    expect(html).toContain("FELIPA S. SUMER");
+  });
+
+  it("uses the report date year in the subject", () => {
+    const html = buildPoReportHtml({
+      reportDate: "2027-01-05",
+      purchaseOrders: ["2027-01-001"]
+    }, "header.png", "footer.png");
+
+    expect(html).toContain("Submission of Purchase Order for CY 2027 PO");
+    expect(html).not.toContain("CY 2026 PO");
+  });
+
+  it("escapes PO text and preserves an existing PO prefix", () => {
+    const html = buildPoReportHtml({
+      reportDate: "2026-12-14",
+      purchaseOrders: ["PO # <script>alert(1)</script>"]
+    }, "header.png", "footer.png");
+
+    expect(html).toContain("PO # &lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<li>PO # PO #");
   });
 });
