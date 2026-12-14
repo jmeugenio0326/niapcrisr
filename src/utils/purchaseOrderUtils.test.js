@@ -4,9 +4,11 @@ import {
   formatPurchaseOrderAmount,
   getPurchaseOrderColumnWidths,
   makeSupplierDatabaseKey,
+  matchesPurchaseOrderNumberSearch,
   normalizePurchaseOrderDate,
   parsePurchaseOrderSheetRows,
   selectPurchaseOrderSheetRows,
+  sortPurchaseOrdersBySeries,
   validatePurchaseOrder
 } from "./purchaseOrderUtils";
 
@@ -42,17 +44,35 @@ describe("purchase order utilities", () => {
     expect(parsePurchaseOrderSheetRows(selectPurchaseOrderSheetRows(workbook))).toHaveLength(1);
   });
 
-  it("validates required fields and amount values", () => {
-    expect(validatePurchaseOrder({})).toContain("PO NO.");
+  it("allows missing fields but validates a provided amount", () => {
+    expect(validatePurchaseOrder({})).toBe("");
+    const [partialRecord] = parsePurchaseOrderSheetRows([
+      ["PO NO.", "DATE", "DATE RECEIVED", "PR NO.", "DATE PR", "Amount", "SUPPLIER", "ADDRESS", "TIN"],
+      ["2026-02-019", "2026-02-01", "", "", "", "", "MERZ KITCHENETTE", "", ""]
+    ]);
+    expect(partialRecord.dateReceived).toBe("");
+    expect(validatePurchaseOrder(partialRecord)).toBe("");
     expect(validatePurchaseOrder({
-      poNo: "2026-01-02",
-      date: "2026-01-29",
-      dateReceived: "2026-01-29",
-      prNo: "2025-09-535",
-      datePr: "2025-09-10",
-      amount: "invalid",
-      supplier: "MERZ KITCHENETTE"
+      amount: "invalid"
     })).toBe("Amount must be a valid non-negative number.");
+  });
+
+  it("sorts by the PO series and finds a PO number by partial alphanumeric text", () => {
+    const records = sortPurchaseOrdersBySeries([
+      { poNo: "2026-02-019" },
+      { poNo: "2026-02-002" },
+      { poNo: "2026-03-100" },
+      { poNo: "" }
+    ]);
+
+    expect(records.map((record) => record.poNo)).toEqual([
+      "2026-02-002",
+      "2026-02-019",
+      "2026-03-100",
+      ""
+    ]);
+    expect(matchesPurchaseOrderNumberSearch({ poNo: "2026-02-019 POA-2026-063" }, "19")).toBe(true);
+    expect(matchesPurchaseOrderNumberSearch({ poNo: "2026-02-019 POA-2026-063" }, "poa 063")).toBe(true);
   });
 
   it("builds Excel export rows with typed amounts and content-sized columns", () => {

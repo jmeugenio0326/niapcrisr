@@ -38,10 +38,12 @@ import {
   buildPurchaseOrderSpreadsheetData,
   formatPurchaseOrderAmount,
   getPurchaseOrderColumnWidths,
+  matchesPurchaseOrderNumberSearch,
   makeSupplierDatabaseKey,
   normalizePurchaseOrderAmount,
   parsePurchaseOrderSheetRows,
   selectPurchaseOrderSheetRows,
+  sortPurchaseOrdersBySeries,
   validatePurchaseOrder
 } from "./utils/purchaseOrderUtils";
 import developerCredit from "./assets/developer-credit.jpg";
@@ -545,21 +547,28 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   const [searchText, setSearchText] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [filterField, setFilterField] = useState("all");
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
   const [importRows, setImportRows] = useState(null);
   const [selectedImportRows, setSelectedImportRows] = useState(new Set());
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const fileInput = useRef(null);
   const pageCursor = pageCursors[page - 1] || null;
-  const canGoNext = lastPage !== null ? page < lastPage : hasMore;
+  const canGoNext = searchResults !== null
+    ? page * 10 < searchResults.length
+    : lastPage !== null ? page < lastPage : hasMore;
   const filteredRecords = useMemo(() => {
+    if (searchResults !== null) return searchResults.slice((page - 1) * 10, page * 10);
     const needle = appliedSearch.trim().toLowerCase();
     if (!needle) return records;
+    if (filterField === "poNo") return records.filter((record) => matchesPurchaseOrderNumberSearch(record, needle));
     return records.filter((record) => {
       const values = filterField === "all" ? Object.values(record) : [record[filterField]];
       return values.some((value) => String(value ?? "").toLowerCase().includes(needle));
     });
-  }, [records, appliedSearch, filterField]);
+  }, [records, appliedSearch, filterField, page, searchResults]);
+  const recordCount = searchResults === null ? records.length : searchResults.length;
   const invalidSelectedRows = (importRows || []).filter((row, index) => selectedImportRows.has(index) && row.validationError);
   const allImportRowsSelected = Boolean(importRows?.length) && selectedImportRows.size === importRows.length;
 
@@ -568,7 +577,13 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   useEffect(() => {
     if (tab !== "database") {
       setRecords([]);
+      setSearchResults(null);
       setLoadError("");
+      setLoadingPage(false);
+      return undefined;
+    }
+
+    if (searchResults !== null) {
       setLoadingPage(false);
       return undefined;
     }
@@ -591,7 +606,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
         return;
       }
 
-      const pageRecords = entries.map(([id, record]) => ({ id, ...record })).reverse();
+      const pageRecords = sortPurchaseOrdersBySeries(entries.map(([id, record]) => ({ id, ...record })).reverse());
       setRecords(pageRecords);
       setHasMore(entries.length === 10);
       if (entries.length < 10) setLastPage(page);
@@ -611,9 +626,40 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
       active = false;
       unsubscribe();
     };
-  }, [tab, page, pageCursor]);
+  }, [tab, page, pageCursor, searchResults]);
 
   const updateForm = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+
+  const searchPurchaseOrders = async (event) => {
+    event.preventDefault();
+    const searchTerm = searchText.trim();
+    setAppliedSearch(searchTerm);
+    setPage(1);
+
+    if (filterField !== "poNo" || !searchTerm) {
+      setSearchResults(null);
+      setSearching(false);
+      setPageCursors([null]);
+      setLastPage(null);
+      return;
+    }
+
+    setSearchResults([]);
+    setSearching(true);
+    setLoadError("");
+    try {
+      const snapshot = await get(ref(database, "purchaseOrders"));
+      const results = Object.entries(snapshot.val() || {})
+        .map(([id, record]) => ({ id, ...record }))
+        .filter((record) => matchesPurchaseOrderNumberSearch(record, searchTerm));
+      setSearchResults(sortPurchaseOrdersBySeries(results));
+    } catch {
+      setSearchResults(null);
+      setNotice({ type: "error", text: "Unable to search purchase orders. Check your Firebase permissions." });
+    } finally {
+      setSearching(false);
+    }
+  };
 
   const lookupSupplier = async () => {
     const supplier = form.supplier.trim();
@@ -669,7 +715,11 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
     try {
       const recordRef = push(ref(database, "purchaseOrders"));
       if (!recordRef.key) throw new Error("Could not create a purchase order key.");
-      const record = { ...cleaned, amount: Number(cleaned.amount), createdAt: Date.now() };
+      const record = {
+        ...cleaned,
+        amount: String(cleaned.amount ?? "").trim() ? Number(cleaned.amount) : "",
+        createdAt: Date.now()
+      };
       await update(ref(database), {
         [`purchaseOrders/${recordRef.key}`]: record,
         ...supplierUpdate(record)
@@ -678,6 +728,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
       setPage(1);
       setPageCursors([null]);
       setLastPage(null);
+      setSearchResults(null);
       setAppliedSearch("");
       setSearchText("");
       setTab("database");
@@ -729,7 +780,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
       return;
     }
     if (invalidSelectedRows.length) {
-      setImportError("Fix or uncheck selected rows with missing or invalid required values.");
+      setImportError("Correct or uncheck selected rows with an invalid amount.");
       return;
     }
 
@@ -743,7 +794,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
         if (!recordRef.key) throw new Error("Could not create a purchase order key.");
         const record = {
           ...source,
-          amount: Number(source.amount),
+          amount: String(source.amount ?? "").trim() ? Number(source.amount) : "",
           createdAt: importTime + index
         };
         delete record.validationError;
@@ -756,6 +807,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
       setPage(1);
       setPageCursors([null]);
       setLastPage(null);
+      setSearchResults(null);
       setSearchText("");
       setAppliedSearch("");
       setTab("database");
@@ -803,13 +855,13 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
         <div className="section-title"><div className="icon-tile po-list"><ShoppingCart size={20} /></div><div><h2>New purchase order</h2><p className="muted">Enter the purchase order and supplier details.</p></div></div>
         <form className="po-list-form" onSubmit={savePurchaseOrder}>
           <div className="po-list-fields">
-            <Field label="PO NO." required value={form.poNo} onChange={(value) => updateForm("poNo", value)} />
-            <Field label="DATE" type="date" required value={form.date} onChange={(value) => updateForm("date", value)} />
-            <Field label="DATE RECEIVED" type="date" required value={form.dateReceived} onChange={(value) => updateForm("dateReceived", value)} />
-            <Field label="PR NO." required value={form.prNo} onChange={(value) => updateForm("prNo", value)} />
-            <Field label="DATE PR" type="date" required value={form.datePr} onChange={(value) => updateForm("datePr", value)} />
-            <Field label="Amount" type="number" min="0" step="0.01" required value={form.amount} onChange={(value) => updateForm("amount", value)} />
-            <Field label="SUPPLIER" required value={form.supplier} onChange={(value) => setForm((current) => ({ ...current, supplier: value, address: "", tin: "" }))} onBlur={lookupSupplier} />
+            <Field label="PO NO." value={form.poNo} onChange={(value) => updateForm("poNo", value)} />
+            <Field label="DATE" type="date" value={form.date} onChange={(value) => updateForm("date", value)} />
+            <Field label="DATE RECEIVED" type="date" value={form.dateReceived} onChange={(value) => updateForm("dateReceived", value)} />
+            <Field label="PR NO." value={form.prNo} onChange={(value) => updateForm("prNo", value)} />
+            <Field label="DATE PR" type="date" value={form.datePr} onChange={(value) => updateForm("datePr", value)} />
+            <Field label="Amount" type="number" min="0" step="0.01" value={form.amount} onChange={(value) => updateForm("amount", value)} />
+            <Field label="SUPPLIER" value={form.supplier} onChange={(value) => setForm((current) => ({ ...current, supplier: value, address: "", tin: "" }))} onBlur={lookupSupplier} />
             <Field label="ADDRESS" value={form.address} onChange={(value) => updateForm("address", value)} />
             <Field label="TIN" value={form.tin} onChange={(value) => updateForm("tin", value)} />
           </div>
@@ -818,11 +870,11 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
         </form>
       </div></section> : <section className="database-card po-list-database-card">
         <div className="database-toolbar po-list-database-toolbar">
-          <div className="po-list-database-title"><div><h2>Purchase orders</h2><span className="sort-hint">Showing up to 10 latest records per page · filter applies to this page</span></div>
-            <form className="po-list-search" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(searchText); }}>
+          <div className="po-list-database-title"><div><h2>Purchase orders</h2><span className="sort-hint">10 per page · PO series sorted ascending · PO number search checks all records</span></div>
+            <form className="po-list-search" onSubmit={searchPurchaseOrders}>
               <label className="po-filter-select"><span className="sr-only">Filter field</span><select value={filterField} onChange={(event) => setFilterField(event.target.value)}><option value="all">All fields</option><option value="poNo">PO NO.</option><option value="prNo">PR NO.</option><option value="supplier">SUPPLIER</option><option value="address">ADDRESS</option><option value="tin">TIN</option></select></label>
-              <div className="search-box"><Search size={17} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Filter this page..." aria-label="Filter current purchase order page" /></div>
-              <button className="secondary-button" type="submit"><Search size={16} /> Search</button>
+              <div className="search-box"><Search size={17} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder={filterField === "poNo" ? "Search all PO numbers..." : "Filter this page..."} aria-label={filterField === "poNo" ? "Search all purchase order numbers" : "Filter current purchase order page"} /></div>
+              <button className="secondary-button" type="submit" disabled={searching}><Search size={16} /> {searching ? "Searching..." : "Search"}</button>
             </form>
           </div>
           <div className="toolbar-actions po-list-actions">
@@ -838,10 +890,10 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
               <td><strong>{record.poNo || "—"}</strong></td><td>{displayDate(record.date)}</td><td>{displayDate(record.dateReceived)}</td><td>{record.prNo || "—"}</td><td>{displayDate(record.datePr)}</td><td className="po-amount-cell">{formatPurchaseOrderAmount(record.amount)}</td><td>{record.supplier || "—"}</td><td>{record.address || "—"}</td><td>{record.tin || "—"}</td>
             </tr>)}</tbody>
           </table>
-          {loadingPage && <div className="po-list-loading" role="status">Syncing this page…</div>}
-          {!loadingPage && !loadError && !filteredRecords.length && <EmptyState icon={<Database />} title={records.length ? "No matching purchase orders" : "No purchase orders yet"} text={records.length ? "Try another filter or page." : "Saved and imported purchase orders will appear here."} />}
+          {(loadingPage || searching) && <div className="po-list-loading" role="status">{searching ? "Searching purchase orders…" : "Syncing this page…"}</div>}
+          {!loadingPage && !searching && !loadError && !filteredRecords.length && <EmptyState icon={<Database />} title={recordCount ? "No matching purchase orders" : "No purchase orders yet"} text={recordCount ? "Try another filter or page." : "Saved and imported purchase orders will appear here."} />}
         </div>
-        <div className="po-list-pagination"><span>Page {page} · {filteredRecords.length} visible / {records.length} loaded</span><div><button className="secondary-button" disabled={page === 1 || loadingPage} onClick={() => setPage((current) => Math.max(1, current - 1))}><ChevronLeft size={16} /> Previous</button><button className="secondary-button" disabled={!canGoNext || loadingPage} onClick={goToNextPage}>Next <ChevronRight size={16} /></button></div></div>
+        <div className="po-list-pagination"><span>Page {page} · {filteredRecords.length} visible / {recordCount} {searchResults === null ? "loaded" : "matches"}</span><div><button className="secondary-button" disabled={page === 1 || loadingPage || searching} onClick={() => setPage((current) => Math.max(1, current - 1))}><ChevronLeft size={16} /> Previous</button><button className="secondary-button" disabled={!canGoNext || loadingPage || searching} onClick={goToNextPage}>Next <ChevronRight size={16} /></button></div></div>
       </section>}
     </main>
     {importRows && <Modal title="Preview purchase order import" className="po-list-import-modal" onClose={() => { if (!importing) { setImportRows(null); setImportError(""); } }}>

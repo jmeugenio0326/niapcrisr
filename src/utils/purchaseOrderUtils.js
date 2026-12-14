@@ -95,20 +95,30 @@ export function parsePurchaseOrderSheetRows(rows) {
 }
 
 export function validatePurchaseOrder(record) {
-  const required = [
-    ["poNo", "PO NO."],
-    ["date", "DATE"],
-    ["dateReceived", "DATE RECEIVED"],
-    ["prNo", "PR NO."],
-    ["datePr", "DATE PR"],
-    ["amount", "Amount"],
-    ["supplier", "SUPPLIER"]
-  ];
-  const missing = required.filter(([field]) => !String(record[field] ?? "").trim()).map(([, label]) => label);
-  if (missing.length) return `Required: ${missing.join(", ")}.`;
+  if (!String(record.amount ?? "").trim()) return "";
   const amount = Number(String(record.amount).replace(/,/g, ""));
   if (!Number.isFinite(amount) || amount < 0) return "Amount must be a valid non-negative number.";
   return "";
+}
+
+export function sortPurchaseOrdersBySeries(records) {
+  const getSeries = (record) => {
+    const match = String(record.poNo ?? "").match(/(\d+)\s*$/);
+    return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+  };
+  return [...records].sort((left, right) => {
+    const seriesDifference = getSeries(left) - getSeries(right);
+    if (seriesDifference) return seriesDifference;
+    const poNumberDifference = String(left.poNo ?? "").localeCompare(String(right.poNo ?? ""), undefined, { numeric: true, sensitivity: "base" });
+    return poNumberDifference || String(left.id ?? "").localeCompare(String(right.id ?? ""));
+  });
+}
+
+export function matchesPurchaseOrderNumberSearch(record, search) {
+  const normalize = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalizedPoNumber = normalize(record.poNo);
+  const searchTerms = String(search ?? "").toLowerCase().match(/[a-z0-9]+/g) || [];
+  return Boolean(searchTerms.length) && searchTerms.every((term) => normalizedPoNumber.includes(normalize(term)));
 }
 
 export function makeSupplierDatabaseKey(supplier) {
