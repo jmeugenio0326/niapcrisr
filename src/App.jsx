@@ -7,7 +7,6 @@ import {
   Database,
   Download,
   FilePenLine,
-  Info,
   LogOut,
   Plus,
   Search,
@@ -29,15 +28,19 @@ import { buildIarExportHtml, buildPoReportHtml, buildRecordExportHtml } from "./
 import { modeLabel } from "./utils/modeLabelUtils";
 import { formatPoReportDatabaseDate, formatPoReportDate, getLocalDateInputValue } from "./utils/poReportUtils";
 import developerCredit from "./assets/developer-credit.jpg";
+import developerAvatar from "./assets/developer-avatar.png";
 
 const emptyForm = { month: "", day: "", series: "1" };
-const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
+const INACTIVITY_TIMEOUT_MS = 20 * 60 * 1000;
+const MIN_LOGIN_LOADING_MS = 450;
 
 function App() {
   const [user, setUser] = useState(null);
+  const [appLoading, setAppLoading] = useState(true);
   const [lockedUser, setLockedUser] = useState(null);
   const [selectedPerson, setSelectedPerson] = useState(null);
   const [mode, setMode] = useState(null);
+  const [showDirectory, setShowDirectory] = useState(false);
   const [showIar, setShowIar] = useState(false);
   const [showPoReport, setShowPoReport] = useState(false);
   const [people, setPeople] = useState([]);
@@ -48,6 +51,7 @@ function App() {
     setUser(null);
     setSelectedPerson(null);
     setMode(null);
+    setShowDirectory(false);
     setShowIar(false);
     setShowPoReport(false);
   }, []);
@@ -55,11 +59,19 @@ function App() {
     sessionStorage.removeItem("pcrsir-user");
     setLockedUser(user);
     setUser(null);
+    setAppLoading(true);
     setSelectedPerson(null);
     setMode(null);
+    setShowDirectory(false);
     setShowIar(false);
     setShowPoReport(false);
   }, [user]);
+
+  useEffect(() => {
+    if (!appLoading) return undefined;
+    const timeoutId = window.setTimeout(() => setAppLoading(false), 1200);
+    return () => window.clearTimeout(timeoutId);
+  }, [appLoading]);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -95,6 +107,7 @@ function App() {
     setUser(person);
   };
 
+  if (appLoading) return <LoadingScreen message={lockedUser ? "Loading your locked session..." : "Loading NIA Property HUB..."} />;
   if (!user) return <Login onLogin={login} lockedUser={lockedUser} />;
   if (showIar) {
     return <IarWorkspace currentUser={user} onBack={() => setShowIar(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
@@ -108,7 +121,20 @@ function App() {
   if (selectedPerson) {
     return <PersonChoice person={selectedPerson} onChoose={setMode} onBack={() => setSelectedPerson(null)} />;
   }
-  return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+  if (showDirectory) {
+    return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onBackToSystems={() => { setSelectedPerson(null); setMode(null); setShowDirectory(false); }} onLogout={logout} notice={notice} setNotice={setNotice} />;
+  }
+  return <SystemMenu currentUser={user} onOpenPcRis={() => setShowDirectory(true)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onLogout={logout} />;
+}
+
+function LoadingScreen({ message }) {
+  return <main className="loading-screen" role="status" aria-live="polite">
+    <div className="loading-image-frame">
+      <span className="loading-spinner" aria-hidden="true" />
+      <img src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" />
+    </div>
+    <p>{message}</p>
+  </main>;
 }
 
 function Login({ onLogin, lockedUser }) {
@@ -132,6 +158,11 @@ function Login({ onLogin, lockedUser }) {
     if (!normalizedUsername || passcode.length !== 4) return;
     setBusy(true);
     setError("");
+    const loadingStartedAt = Date.now();
+    const waitForMinimumLoading = async () => {
+      const remaining = MIN_LOGIN_LOADING_MS - (Date.now() - loadingStartedAt);
+      if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
+    };
     try {
       const usersSnapshot = await get(ref(database, "users"));
       const snapshot = await get(ref(database, `users/${normalizedUsername}`));
@@ -140,11 +171,13 @@ function Login({ onLogin, lockedUser }) {
         const admin = { name: "Administrator", role: "System Administrator", passcode: "1234" };
         await set(ref(database, "users/admin"), admin);
         rememberUsername("admin");
+        await waitForMinimumLoading();
         onLogin({ id: "admin", ...admin });
         return;
       }
       if (!person || String(person.passcode) !== passcode) throw new Error("Invalid username or passcode.");
       rememberUsername(normalizedUsername);
+      await waitForMinimumLoading();
       onLogin({ id: normalizedUsername, ...person });
     } catch (loginError) {
       const invalidCredentials = loginError.message === "Invalid username or passcode.";
@@ -152,6 +185,7 @@ function Login({ onLogin, lockedUser }) {
       setDigits(["", "", "", ""]);
       if (invalidCredentials) setInvalidAttempt((current) => current + 1);
     } finally {
+      await waitForMinimumLoading();
       setBusy(false);
     }
   };
@@ -166,11 +200,13 @@ function Login({ onLogin, lockedUser }) {
     if (enteredDigits && next.join("").length === 4) submit(next.join(""));
   };
 
-  return (
+  if (busy) return <LoadingScreen message="Signing in to NIA Property HUB..." />;
+
+  return <>
     <main className={lockedUser ? "login-shell session-locked" : "login-shell"}>
       <section className="login-panel">
         <img className="brand-mark" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="National Irrigation Administration logo" />
-        <p className="eyebrow">NIA • PCRISR</p>
+        <p className="eyebrow">NIA • Property HUB</p>
         <h1>{lockedUser ? "Session locked." : "Welcome back."}</h1>
         <p className="muted login-intro">{lockedUser ? "Enter your passcode to continue." : "Sign in to continue."}</p>
         <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="login-form">
@@ -183,12 +219,12 @@ function Login({ onLogin, lockedUser }) {
           {!lockedUser && <button className="primary-button wide" disabled={busy || !username || digits.join("").length !== 4}>{busy ? "Signing in..." : "Sign in"} <ArrowRight size={17} /></button>}
         </form>
       </section>
-      <footer className="login-footer"><img src={developerCredit} alt="Developed by JM Eugenio" /></footer>
     </main>
-  );
+    <DeveloperCreditWidget />
+  </>;
 }
 
-function Directory({ people, currentUser, onSelect, onOpenIar, onOpenPoReport, onLogout, notice, setNotice }) {
+function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, notice, setNotice }) {
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState("");
   const [newPerson, setNewPerson] = useState({ name: "" });
@@ -213,13 +249,32 @@ function Directory({ people, currentUser, onSelect, onOpenIar, onOpenPoReport, o
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} />
     <main className="page-content">
-      <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button po-report-button" onClick={onOpenPoReport}>PO REPORT</button><button className="primary-button iar-button" onClick={onOpenIar}>IAR</button><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
+      <div className="directory-navigation"><button className="back-button" onClick={onBackToSystems}><ArrowLeft size={16} /> Systems</button></div>
+      <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
       <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search people..." /></div><span className="muted small">{filtered.length} people</span></div>
       <section className="people-grid">{filtered.map((person) => <button className="person-card" key={person.id} onClick={() => onSelect(person)}><div className="avatar">{(person.name || person.id).slice(0, 1).toUpperCase()}</div><div className="person-info"><strong>{person.name || person.id}</strong><span>{person.role || "Personnel"}</span><small>@{person.id}</small></div><ArrowRight className="card-arrow" size={18} /></button>)}</section>
       {!filtered.length && <EmptyState icon={<Users />} title="No people found" text="Add a person or try another search." />}
     </main>
     {showAdd && <Modal title="Add a person" onClose={() => setShowAdd(false)}><form className="modal-form" onSubmit={addPerson}><Field label="Full name" value={newPerson.name} onChange={(value) => setNewPerson({ name: value })} placeholder="e.g. Juan Dela Cruz" /><p className="modal-help">PC and RIS access are enabled by default. Login details are only required for the administrator.</p><button className="primary-button wide">Add to directory <Plus size={17} /></button></form></Modal>}
+  </div>;
+}
+
+function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onLogout }) {
+  return <div className="app-shell">
+    <Header currentUser={currentUser} onLogout={onLogout} />
+    <main className="system-menu-page">
+      <div className="system-menu-content">
+        <p className="eyebrow">NIA PROPERTY HUB</p>
+        <h1>Choose a system</h1>
+        <p className="muted">Select an area to continue.</p>
+        <nav className="system-menu-options" aria-label="Property systems">
+          <button className="system-menu-button pc-ris" onClick={onOpenPcRis}><span className="system-menu-icon"><Users size={22} /></span><span className="system-menu-label"><strong>PC / RIS</strong><small>Personnel and records</small></span><ArrowRight size={19} /></button>
+          <button className="system-menu-button iar" onClick={onOpenIar}><span className="system-menu-icon"><ClipboardList size={22} /></span><span className="system-menu-label"><strong>IAR</strong><small>PR series tracking</small></span><ArrowRight size={19} /></button>
+          <button className="system-menu-button po-report" onClick={onOpenPoReport}><span className="system-menu-icon"><FilePenLine size={22} /></span><span className="system-menu-label"><strong>PO REPORT</strong><small>Purchase order submissions</small></span><ArrowRight size={19} /></button>
+        </nav>
+      </div>
+    </main>
   </div>;
 }
 
@@ -532,29 +587,41 @@ function RecordsDatabase({ person, mode, setNotice }) {
 }
 
 function Header({ currentUser, onLogout }) {
-  const [showDeveloper, setShowDeveloper] = useState(false);
   return <>
-    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>PCRISR</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button about-button" onClick={() => setShowDeveloper(true)} title="About the developer" aria-label="About the developer" aria-haspopup="dialog"><Info size={17} /></button><button className="icon-button" onClick={onLogout} title="Sign out" aria-label="Sign out"><LogOut size={17} /></button></div></header>
-    {showDeveloper && <DeveloperModal onClose={() => setShowDeveloper(false)} />}
+    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out" aria-label="Sign out"><LogOut size={17} /></button></div></header>
   </>;
 }
 
-function DeveloperModal({ onClose }) {
-  useEffect(() => {
-    const closeOnEscape = (event) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+function DeveloperCreditWidget() {
+  const [expanded, setExpanded] = useState(false);
 
-  return <div className="developer-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <section className="developer-modal" role="dialog" aria-modal="true" aria-label="About the developer">
-      <button className="developer-modal-icon-close" type="button" onClick={onClose} aria-label="Close developer information"><X size={20} /></button>
-      <img src={developerCredit} alt="Developed by JM Eugenio" />
-      <button className="developer-modal-close" type="button" onClick={onClose}>CLOSE</button>
-    </section>
-  </div>;
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    const minimizeTimeout = window.setTimeout(() => setExpanded(false), 3200);
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      window.clearTimeout(minimizeTimeout);
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [expanded]);
+
+  return <>
+    <aside className="developer-credit-widget">
+      <button className="developer-credit-trigger" type="button" onClick={() => setExpanded(true)} aria-haspopup="dialog" aria-expanded={expanded} aria-label="Show developer credit">
+        <img src={developerAvatar} alt="" />
+      </button>
+    </aside>
+    {expanded && <div className="developer-credit-overlay" onMouseDown={(event) => event.target === event.currentTarget && setExpanded(false)}>
+      <section className="developer-credit-modal" role="dialog" aria-modal="true" aria-label="Developer credit">
+        <button className="developer-credit-close-icon" type="button" onClick={() => setExpanded(false)} aria-label="Close developer credit"><X size={21} /></button>
+        <img className="developer-credit-image" src={developerCredit} alt="Developed by JM Eugenio" />
+        <button className="developer-credit-close-button" type="button" onClick={() => setExpanded(false)}>CLOSE</button>
+      </section>
+    </div>}
+  </>;
 }
 function Field({ label, value, onChange, type = "text", ...props }) { return <label className="field"><span>{label}</span><input type={type} value={value} onChange={(event) => onChange(event.target.value)} {...props} /></label>; }
 function GuideButton({ mode, onClick }) { return <button type="button" className={`guide-button ${mode.toLowerCase()}`} aria-label={`Open ${mode} quick guide`} aria-haspopup="dialog" onClick={onClick}>?</button>; }
