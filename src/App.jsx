@@ -4,18 +4,25 @@ import {
   ArrowRight,
   Check,
   ClipboardList,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
+  FileSpreadsheet,
   FilePenLine,
+  KeyRound,
   LogOut,
   Plus,
   Search,
+  ShoppingCart,
   Trash2,
   UserPlus,
+  Upload,
   Users,
   X
 } from "lucide-react";
-import { get, onValue, push, ref, remove, set, update } from "firebase/database";
+import { endBefore, get, limitToLast, onValue, orderByKey, push, query, ref, remove, set, update } from "firebase/database";
 import { database } from "./firebase";
 import { formatRecordId, matchesSearchQuery, validateRecordFields } from "./utils/recordUtils";
 import { applyPasscodeInput, previousPasscodeIndex } from "./utils/passcodeUtils";
@@ -27,104 +34,232 @@ import { getLatestRecord, sortRecordsByDate } from "./utils/recordSortUtils";
 import { buildIarExportHtml, buildPoReportHtml, buildRecordExportHtml } from "./utils/exportUtils";
 import { modeLabel } from "./utils/modeLabelUtils";
 import { formatPoReportDatabaseDate, formatPoReportDate, getLocalDateInputValue } from "./utils/poReportUtils";
+import {
+  exportPurchaseOrdersCsv,
+  formatPurchaseOrderAmount,
+  makeSupplierDatabaseKey,
+  normalizePurchaseOrderAmount,
+  parsePurchaseOrderSheetRows,
+  validatePurchaseOrder
+} from "./utils/purchaseOrderUtils";
 import developerCredit from "./assets/developer-credit.jpg";
 import developerAvatar from "./assets/developer-avatar.png";
 
 const emptyForm = { month: "", day: "", series: "1" };
-const INACTIVITY_TIMEOUT_MS = 20 * 60 * 1000;
-const MIN_LOGIN_LOADING_MS = 450;
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
+const APP_LOADING_DURATION_MS = 350;
+const MIN_LOGIN_LOADING_MS = 150;
+const SESSION_USER_KEY = "pcrsir-user";
+const SESSION_ACTIVITY_KEY = "pcrsir-last-activity";
+const SESSION_VIEW_KEY = "pcrsir-view";
+const PC_RIS_TAB_KEY = "pcrsir-pc-ris-tab";
+const IAR_TAB_KEY = "pcrsir-iar-tab";
+const PO_REPORT_TAB_KEY = "pcrsir-po-report-tab";
+const PO_LIST_TAB_KEY = "pcrsir-po-list-tab";
+
+function restoreTab(key) {
+  return sessionStorage.getItem(key) === "database" ? "database" : "fillup";
+}
+
+function restoreSession() {
+  const serializedUser = sessionStorage.getItem(SESSION_USER_KEY);
+  if (!serializedUser) return { user: null, lockedUser: null, clearStoredUser: false, lastActivityAt: null };
+
+  let user;
+  try {
+    user = JSON.parse(serializedUser);
+  } catch {
+    return { user: null, lockedUser: null, clearStoredUser: true, lastActivityAt: null };
+  }
+  if (!user || typeof user.id !== "string" || !user.id) {
+    return { user: null, lockedUser: null, clearStoredUser: true, lastActivityAt: null };
+  }
+
+  const now = Date.now();
+  const lastActivityAt = Number(sessionStorage.getItem(SESSION_ACTIVITY_KEY));
+  if (Number.isFinite(lastActivityAt) && lastActivityAt > 0 && lastActivityAt <= now) {
+    if (now - lastActivityAt >= INACTIVITY_TIMEOUT_MS) {
+      return { user: null, lockedUser: user, clearStoredUser: true, lastActivityAt: null };
+    }
+    return { user, lockedUser: null, clearStoredUser: false, lastActivityAt };
+  }
+  return { user, lockedUser: null, clearStoredUser: false, lastActivityAt: now };
+}
+
+function restoreView() {
+  const serializedView = sessionStorage.getItem(SESSION_VIEW_KEY);
+  if (!serializedView) return {};
+  try {
+    const view = JSON.parse(serializedView);
+    if (!view || typeof view !== "object") return {};
+    return {
+      showDirectory: Boolean(view.showDirectory),
+      showIar: Boolean(view.showIar),
+      showPoReport: Boolean(view.showPoReport),
+      showPurchaseOrderList: Boolean(view.showPurchaseOrderList),
+      selectedPerson: view.selectedPerson && typeof view.selectedPerson.id === "string" ? view.selectedPerson : null,
+      mode: view.mode === "PC" || view.mode === "RIS" ? view.mode : null
+    };
+  } catch {
+    return {};
+  }
+}
 
 function App() {
-  const [user, setUser] = useState(null);
+  const [initialSession] = useState(restoreSession);
+  const [initialView] = useState(() => initialSession.user || initialSession.lockedUser ? restoreView() : {});
+  const [user, setUser] = useState(initialSession.user);
   const [appLoading, setAppLoading] = useState(true);
-  const [lockedUser, setLockedUser] = useState(null);
-  const [selectedPerson, setSelectedPerson] = useState(null);
-  const [mode, setMode] = useState(null);
-  const [showDirectory, setShowDirectory] = useState(false);
-  const [showIar, setShowIar] = useState(false);
-  const [showPoReport, setShowPoReport] = useState(false);
+  const [lockedUser, setLockedUser] = useState(initialSession.lockedUser);
+  const [selectedPerson, setSelectedPerson] = useState(initialView.selectedPerson || null);
+  const [mode, setMode] = useState(initialView.mode || null);
+  const [showDirectory, setShowDirectory] = useState(Boolean(initialView.showDirectory));
+  const [showIar, setShowIar] = useState(Boolean(initialView.showIar));
+  const [showPoReport, setShowPoReport] = useState(Boolean(initialView.showPoReport));
+  const [showPurchaseOrderList, setShowPurchaseOrderList] = useState(Boolean(initialView.showPurchaseOrderList));
+  const [showHubPopup, setShowHubPopup] = useState(!initialSession.user);
   const [people, setPeople] = useState([]);
   const [notice, setNotice] = useState(null);
   const logout = useCallback(() => {
-    sessionStorage.removeItem("pcrsir-user");
+    sessionStorage.removeItem(SESSION_USER_KEY);
+    sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+    sessionStorage.removeItem(SESSION_VIEW_KEY);
+    sessionStorage.removeItem(PC_RIS_TAB_KEY);
+    sessionStorage.removeItem(IAR_TAB_KEY);
+    sessionStorage.removeItem(PO_REPORT_TAB_KEY);
+    sessionStorage.removeItem(PO_LIST_TAB_KEY);
     setLockedUser(null);
     setUser(null);
+    setShowHubPopup(true);
     setSelectedPerson(null);
     setMode(null);
     setShowDirectory(false);
     setShowIar(false);
     setShowPoReport(false);
+    setShowPurchaseOrderList(false);
+  }, []);
+  const updateUser = useCallback((updatedUser) => {
+    sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(updatedUser));
+    setUser(updatedUser);
   }, []);
   const lockSession = useCallback(() => {
-    sessionStorage.removeItem("pcrsir-user");
+    sessionStorage.removeItem(SESSION_USER_KEY);
+    sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
     setLockedUser(user);
     setUser(null);
-    setAppLoading(true);
-    setSelectedPerson(null);
-    setMode(null);
-    setShowDirectory(false);
-    setShowIar(false);
-    setShowPoReport(false);
+    setShowHubPopup(true);
   }, [user]);
 
   useEffect(() => {
+    if (initialSession.clearStoredUser) {
+      sessionStorage.removeItem(SESSION_USER_KEY);
+      sessionStorage.removeItem(SESSION_ACTIVITY_KEY);
+    } else if (initialSession.lastActivityAt !== null) {
+      sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(initialSession.lastActivityAt));
+    }
+  }, [initialSession]);
+
+  useEffect(() => {
+    if (!user && !lockedUser) {
+      sessionStorage.removeItem(SESSION_VIEW_KEY);
+      return;
+    }
+    sessionStorage.setItem(SESSION_VIEW_KEY, JSON.stringify({ showDirectory, showIar, showPoReport, showPurchaseOrderList, selectedPerson, mode }));
+  }, [user, lockedUser, showDirectory, showIar, showPoReport, showPurchaseOrderList, selectedPerson, mode]);
+
+  useEffect(() => {
     if (!appLoading) return undefined;
-    const timeoutId = window.setTimeout(() => setAppLoading(false), 1200);
+    const timeoutId = window.setTimeout(() => setAppLoading(false), APP_LOADING_DURATION_MS);
     return () => window.clearTimeout(timeoutId);
   }, [appLoading]);
 
   useEffect(() => {
-    if (!user) return undefined;
+    if (!user || !showDirectory) {
+      setPeople([]);
+      return undefined;
+    }
     return onValue(ref(database, "people"), (snapshot) => {
       const data = snapshot.val() || {};
       setPeople(Object.entries(data).map(([id, person]) => ({ id, ...person })));
     }, () => setNotice({ type: "error", text: "Unable to load people. Check your Firebase Realtime Database rules." }));
-  }, [user]);
+  }, [user, showDirectory]);
 
   useEffect(() => {
     if (!user) return undefined;
-    let lastActivityAt = 0;
-    let timeoutId = window.setTimeout(lockSession, INACTIVITY_TIMEOUT_MS);
+    let lastActivityAt = Number(sessionStorage.getItem(SESSION_ACTIVITY_KEY)) || Date.now();
+    let timeoutId;
+    const scheduleLock = () => {
+      window.clearTimeout(timeoutId);
+      const remaining = INACTIVITY_TIMEOUT_MS - (Date.now() - lastActivityAt);
+      if (remaining <= 0) {
+        lockSession();
+        return;
+      }
+      timeoutId = window.setTimeout(scheduleLock, remaining);
+    };
     const resetInactivityTimer = () => {
       const now = Date.now();
+      if (now - lastActivityAt >= INACTIVITY_TIMEOUT_MS) {
+        lockSession();
+        return;
+      }
       if (now - lastActivityAt < 1000) return;
       lastActivityAt = now;
-      window.clearTimeout(timeoutId);
-      timeoutId = window.setTimeout(lockSession, INACTIVITY_TIMEOUT_MS);
+      sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(lastActivityAt));
+      scheduleLock();
     };
+    const checkInactivity = () => scheduleLock();
     const activityEvents = ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"];
     activityEvents.forEach((eventName) => window.addEventListener(eventName, resetInactivityTimer, { passive: true }));
+    document.addEventListener("visibilitychange", checkInactivity);
+    window.addEventListener("pageshow", checkInactivity);
+    scheduleLock();
 
     return () => {
       window.clearTimeout(timeoutId);
       activityEvents.forEach((eventName) => window.removeEventListener(eventName, resetInactivityTimer));
+      document.removeEventListener("visibilitychange", checkInactivity);
+      window.removeEventListener("pageshow", checkInactivity);
     };
   }, [user, lockSession]);
 
   const login = (person) => {
-    sessionStorage.setItem("pcrsir-user", JSON.stringify(person));
+    sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(person));
+    sessionStorage.setItem(SESSION_ACTIVITY_KEY, String(Date.now()));
     setLockedUser(null);
     setUser(person);
+    setShowHubPopup(false);
   };
 
+  const withHubPopup = (view) => <>
+    {view}
+    {showHubPopup && <HubImageModal onClose={() => setShowHubPopup(false)} />}
+  </>;
+
   if (appLoading) return <LoadingScreen message={lockedUser ? "Loading your locked session..." : "Loading NIA Property HUB..."} />;
-  if (!user) return <Login onLogin={login} lockedUser={lockedUser} />;
+  if (!user) return <>
+    <Login onLogin={login} lockedUser={lockedUser} />
+    {showHubPopup && <HubImageModal onClose={() => setShowHubPopup(false)} />}
+  </>;
   if (showIar) {
-    return <IarWorkspace currentUser={user} onBack={() => setShowIar(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+    return withHubPopup(<IarWorkspace currentUser={user} onBack={() => setShowIar(false)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
   if (showPoReport) {
-    return <PoReportWorkspace currentUser={user} onBack={() => setShowPoReport(false)} onLogout={logout} notice={notice} setNotice={setNotice} />;
+    return withHubPopup(<PoReportWorkspace currentUser={user} onBack={() => setShowPoReport(false)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
+  }
+  if (showPurchaseOrderList) {
+    return withHubPopup(<PurchaseOrderListWorkspace currentUser={user} onBack={() => setShowPurchaseOrderList(false)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
   if (selectedPerson && mode) {
-    return <Workspace person={selectedPerson} mode={mode} onModeChange={setMode} onBack={() => setMode(null)} onDirectory={() => { setSelectedPerson(null); setMode(null); }} notice={notice} setNotice={setNotice} />;
+    return withHubPopup(<Workspace person={selectedPerson} currentUser={user} mode={mode} onModeChange={setMode} onBack={() => setMode(null)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
   if (selectedPerson) {
-    return <PersonChoice person={selectedPerson} onChoose={setMode} onBack={() => setSelectedPerson(null)} />;
+    return withHubPopup(<PersonChoice person={selectedPerson} currentUser={user} onChoose={setMode} onBack={() => setSelectedPerson(null)} onLogout={logout} onUserUpdated={updateUser} />);
   }
   if (showDirectory) {
-    return <Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onBackToSystems={() => { setSelectedPerson(null); setMode(null); setShowDirectory(false); }} onLogout={logout} notice={notice} setNotice={setNotice} />;
+    return withHubPopup(<Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onBackToSystems={() => { setSelectedPerson(null); setMode(null); setShowDirectory(false); }} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
-  return <SystemMenu currentUser={user} onOpenPcRis={() => setShowDirectory(true)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onLogout={logout} />;
+  return withHubPopup(<SystemMenu currentUser={user} onOpenPcRis={() => setShowDirectory(true)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onOpenPurchaseOrderList={() => setShowPurchaseOrderList(true)} onLogout={logout} onUserUpdated={updateUser} />);
 }
 
 function LoadingScreen({ message }) {
@@ -164,16 +299,18 @@ function Login({ onLogin, lockedUser }) {
       if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
     };
     try {
-      const usersSnapshot = await get(ref(database, "users"));
       const snapshot = await get(ref(database, `users/${normalizedUsername}`));
       const person = snapshot.val();
-      if (!person && normalizedUsername === "admin" && passcode === "1234" && !usersSnapshot.exists()) {
-        const admin = { name: "Administrator", role: "System Administrator", passcode: "1234" };
-        await set(ref(database, "users/admin"), admin);
-        rememberUsername("admin");
-        await waitForMinimumLoading();
-        onLogin({ id: "admin", ...admin });
-        return;
+      if (!person && normalizedUsername === "admin" && passcode === "1234") {
+        const usersSnapshot = await get(ref(database, "users"));
+        if (!usersSnapshot.exists()) {
+          const admin = { name: "Administrator", role: "System Administrator", passcode: "1234" };
+          await set(ref(database, "users/admin"), admin);
+          rememberUsername("admin");
+          await waitForMinimumLoading();
+          onLogin({ id: "admin", ...admin });
+          return;
+        }
       }
       if (!person || String(person.passcode) !== passcode) throw new Error("Invalid username or passcode.");
       rememberUsername(normalizedUsername);
@@ -224,7 +361,7 @@ function Login({ onLogin, lockedUser }) {
   </>;
 }
 
-function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, notice, setNotice }) {
+function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, onUserUpdated, notice, setNotice }) {
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState("");
   const [newPerson, setNewPerson] = useState({ name: "" });
@@ -247,7 +384,7 @@ function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, n
   };
 
   return <div className="app-shell">
-    <Header currentUser={currentUser} onLogout={onLogout} />
+    <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="page-content">
       <div className="directory-navigation"><button className="back-button" onClick={onBackToSystems}><ArrowLeft size={16} /> Systems</button></div>
       <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
@@ -260,26 +397,27 @@ function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, n
   </div>;
 }
 
-function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onLogout }) {
+function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpenPurchaseOrderList, onLogout, onUserUpdated }) {
   return <div className="app-shell">
-    <Header currentUser={currentUser} onLogout={onLogout} />
+    <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="system-menu-page">
       <div className="system-menu-content">
-        <p className="eyebrow">NIA PROPERTY HUB</p>
+        <p className="system-menu-brand">NIA PROPERTY HUB</p>
         <h1>Choose a system</h1>
         <p className="muted">Select an area to continue.</p>
         <nav className="system-menu-options" aria-label="Property systems">
           <button className="system-menu-button pc-ris" onClick={onOpenPcRis}><span className="system-menu-icon"><Users size={22} /></span><span className="system-menu-label"><strong>PC / RIS</strong><small>Personnel and records</small></span><ArrowRight size={19} /></button>
           <button className="system-menu-button iar" onClick={onOpenIar}><span className="system-menu-icon"><ClipboardList size={22} /></span><span className="system-menu-label"><strong>IAR</strong><small>PR series tracking</small></span><ArrowRight size={19} /></button>
           <button className="system-menu-button po-report" onClick={onOpenPoReport}><span className="system-menu-icon"><FilePenLine size={22} /></span><span className="system-menu-label"><strong>PO REPORT</strong><small>Purchase order submissions</small></span><ArrowRight size={19} /></button>
+          <button className="system-menu-button purchase-order-list" onClick={onOpenPurchaseOrderList}><span className="system-menu-icon"><ShoppingCart size={22} /></span><span className="system-menu-label"><strong>Purchase Order List</strong><small>Purchase order records</small></span><ArrowRight size={19} /></button>
         </nav>
       </div>
     </main>
   </div>;
 }
 
-function PoReportWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
-  const [tab, setTab] = useState("fillup");
+function PoReportWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, setNotice }) {
+  const [tab, setTab] = useState(() => restoreTab(PO_REPORT_TAB_KEY));
   const [reportDate, setReportDate] = useState(getLocalDateInputValue());
   const [purchaseOrders, setPurchaseOrders] = useState([""]);
   const [reportGroups, setReportGroups] = useState({});
@@ -298,6 +436,7 @@ function PoReportWorkspace({ currentUser, onBack, onLogout, notice, setNotice })
   useEffect(() => onValue(ref(database, "poReports"), (snapshot) => {
     setReportGroups(snapshot.val() || {});
   }, () => setNotice({ type: "error", text: "Unable to load PO reports. Check your Firebase Realtime Database rules." })), [setNotice]);
+  useEffect(() => sessionStorage.setItem(PO_REPORT_TAB_KEY, tab), [tab]);
 
   const setPurchaseOrder = (index, value) => {
     setPurchaseOrders((current) => current.map((item, itemIndex) => itemIndex === index ? value : item));
@@ -366,7 +505,7 @@ function PoReportWorkspace({ currentUser, onBack, onLogout, notice, setNotice })
   };
 
   return <div className="app-shell">
-    <Header currentUser={currentUser} onLogout={onLogout} />
+    <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="page-content workspace">
       <div className="workspace-heading po-report-workspace-heading"><button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button><div className="system-title po-report"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>PO REPORT</strong><em>PURCHASE ORDER SUBMISSION</em></span></div></div>
       <nav className="tabs" aria-label="PO report sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
@@ -389,8 +528,331 @@ function PoReportWorkspace({ currentUser, onBack, onLogout, notice, setNotice })
   </div>;
 }
 
-function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
-  const [tab, setTab] = useState("fillup");
+function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, setNotice }) {
+  const [tab, setTab] = useState(() => restoreTab(PO_LIST_TAB_KEY));
+  const [form, setForm] = useState({ poNo: "", date: "", dateReceived: "", prNo: "", datePr: "", amount: "", supplier: "", address: "", tin: "" });
+  const [records, setRecords] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pageCursors, setPageCursors] = useState([null]);
+  const [hasMore, setHasMore] = useState(false);
+  const [lastPage, setLastPage] = useState(null);
+  const [loadingPage, setLoadingPage] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [supplierLookup, setSupplierLookup] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [filterField, setFilterField] = useState("all");
+  const [importRows, setImportRows] = useState(null);
+  const [selectedImportRows, setSelectedImportRows] = useState(new Set());
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const fileInput = useRef(null);
+  const pageCursor = pageCursors[page - 1] || null;
+  const canGoNext = lastPage !== null ? page < lastPage : hasMore;
+  const filteredRecords = useMemo(() => {
+    const needle = appliedSearch.trim().toLowerCase();
+    if (!needle) return records;
+    return records.filter((record) => {
+      const values = filterField === "all" ? Object.values(record) : [record[filterField]];
+      return values.some((value) => String(value ?? "").toLowerCase().includes(needle));
+    });
+  }, [records, appliedSearch, filterField]);
+  const invalidSelectedRows = (importRows || []).filter((row, index) => selectedImportRows.has(index) && row.validationError);
+  const allImportRowsSelected = Boolean(importRows?.length) && selectedImportRows.size === importRows.length;
+
+  useEffect(() => sessionStorage.setItem(PO_LIST_TAB_KEY, tab), [tab]);
+
+  useEffect(() => {
+    if (tab !== "database") {
+      setRecords([]);
+      setLoadError("");
+      setLoadingPage(false);
+      return undefined;
+    }
+
+    setLoadingPage(true);
+    setLoadError("");
+    const ordersRef = ref(database, "purchaseOrders");
+    const pageQuery = page === 1 || !pageCursor
+      ? query(ordersRef, orderByKey(), limitToLast(10))
+      : query(ordersRef, orderByKey(), endBefore(pageCursor), limitToLast(10));
+    let active = true;
+    const unsubscribe = onValue(pageQuery, (snapshot) => {
+      if (!active) return;
+      const entries = Object.entries(snapshot.val() || {});
+      if (!entries.length && page > 1) {
+        setHasMore(false);
+        setLastPage(page - 1);
+        setPage((current) => current === page ? page - 1 : current);
+        setLoadingPage(false);
+        return;
+      }
+
+      const pageRecords = entries.map(([id, record]) => ({ id, ...record })).reverse();
+      setRecords(pageRecords);
+      setHasMore(entries.length === 10);
+      if (entries.length < 10) setLastPage(page);
+      setPageCursors((current) => {
+        const next = current.slice(0, page);
+        next[page] = entries.length === 10 ? entries[0][0] : null;
+        return next;
+      });
+      setLoadingPage(false);
+    }, () => {
+      if (!active) return;
+      setLoadError("Unable to load this page of purchase orders. Check your Firebase permissions.");
+      setLoadingPage(false);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [tab, page, pageCursor]);
+
+  const updateForm = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+
+  const lookupSupplier = async () => {
+    const supplier = form.supplier.trim();
+    if (!supplier) return;
+    setSupplierLookup(true);
+    try {
+      const snapshot = await get(ref(database, `purchaseOrderSuppliers/${makeSupplierDatabaseKey(supplier)}`));
+      const savedSupplier = snapshot.val();
+      if (savedSupplier) {
+        setForm((current) => current.supplier.trim().toLowerCase() === supplier.toLowerCase()
+          ? { ...current, address: savedSupplier.address || "", tin: savedSupplier.tin || "" }
+          : current);
+      }
+    } catch {
+      setNotice({ type: "error", text: "Could not look up this supplier. Check your Firebase permissions." });
+    } finally {
+      setSupplierLookup(false);
+    }
+  };
+
+  const supplierUpdate = (record) => {
+    if (!record.supplier || (!record.address && !record.tin)) return {};
+    return {
+      [`purchaseOrderSuppliers/${makeSupplierDatabaseKey(record.supplier)}`]: {
+        supplier: record.supplier,
+        address: record.address,
+        tin: record.tin
+      }
+    };
+  };
+
+  const savePurchaseOrder = async (event) => {
+    event.preventDefault();
+    const cleaned = {
+      ...form,
+      poNo: form.poNo.trim(),
+      date: form.date,
+      dateReceived: form.dateReceived,
+      prNo: form.prNo.trim(),
+      datePr: form.datePr,
+      amount: normalizePurchaseOrderAmount(form.amount),
+      supplier: form.supplier.trim(),
+      address: form.address.trim(),
+      tin: form.tin.trim()
+    };
+    const validationError = validatePurchaseOrder(cleaned);
+    if (validationError) {
+      setNotice({ type: "error", text: validationError });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const recordRef = push(ref(database, "purchaseOrders"));
+      if (!recordRef.key) throw new Error("Could not create a purchase order key.");
+      const record = { ...cleaned, amount: Number(cleaned.amount), createdAt: Date.now() };
+      await update(ref(database), {
+        [`purchaseOrders/${recordRef.key}`]: record,
+        ...supplierUpdate(record)
+      });
+      setForm({ poNo: "", date: "", dateReceived: "", prNo: "", datePr: "", amount: "", supplier: "", address: "", tin: "" });
+      setPage(1);
+      setPageCursors([null]);
+      setLastPage(null);
+      setAppliedSearch("");
+      setSearchText("");
+      setTab("database");
+      setNotice({ type: "success", text: "Purchase order saved successfully." });
+    } catch {
+      setNotice({ type: "error", text: "Could not save this purchase order. Check your Firebase permissions." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openImport = () => fileInput.current?.click();
+
+  const readImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setImportError("");
+    try {
+      const { default: readXlsxFile } = await import("read-excel-file/browser");
+      const rows = await readXlsxFile(file);
+      const parsedRows = parsePurchaseOrderSheetRows(rows);
+      if (!parsedRows.length) throw new Error("No purchase order rows were found in the worksheet.");
+      setImportRows(parsedRows.map((record) => ({ ...record, validationError: validatePurchaseOrder(record) })));
+      setSelectedImportRows(new Set(parsedRows.map((_, index) => index)));
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "Could not read the spreadsheet.");
+      setImportRows(null);
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const toggleImportRow = (index) => setSelectedImportRows((current) => {
+    const next = new Set(current);
+    if (next.has(index)) next.delete(index);
+    else next.add(index);
+    return next;
+  });
+
+  const toggleAllImportRows = () => setSelectedImportRows(allImportRowsSelected
+    ? new Set()
+    : new Set((importRows || []).map((_, index) => index)));
+
+  const importSelectedRows = async () => {
+    const selected = (importRows || []).filter((_, index) => selectedImportRows.has(index));
+    if (!selected.length) {
+      setImportError("Select at least one row to import.");
+      return;
+    }
+    if (invalidSelectedRows.length) {
+      setImportError("Fix or uncheck selected rows with missing or invalid required values.");
+      return;
+    }
+
+    setImporting(true);
+    setImportError("");
+    try {
+      const updates = {};
+      const importTime = Date.now();
+      selected.forEach((source, index) => {
+        const recordRef = push(ref(database, "purchaseOrders"));
+        if (!recordRef.key) throw new Error("Could not create a purchase order key.");
+        const record = {
+          ...source,
+          amount: Number(source.amount),
+          createdAt: importTime + index
+        };
+        delete record.validationError;
+        updates[`purchaseOrders/${recordRef.key}`] = record;
+        Object.assign(updates, supplierUpdate(record));
+      });
+      await update(ref(database), updates);
+      setImportRows(null);
+      setSelectedImportRows(new Set());
+      setPage(1);
+      setPageCursors([null]);
+      setLastPage(null);
+      setSearchText("");
+      setAppliedSearch("");
+      setTab("database");
+      setNotice({ type: "success", text: `Imported ${selected.length} purchase orders.` });
+    } catch {
+      setImportError("Could not import purchase orders. Check your Firebase permissions and try again.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const exportVisibleRows = () => {
+    const blob = new Blob([exportPurchaseOrdersCsv(filteredRecords)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `purchase-order-list-page-${page}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const goToNextPage = () => {
+    if (canGoNext) setPage((current) => current + 1);
+  };
+
+  const displayDate = (value) => value || "—";
+
+  return <div className="app-shell">
+    <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
+    <main className="page-content workspace">
+      <div className="po-list-heading">
+        <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Systems</button>
+        <div className="system-title po-list-title"><span className="system-title-icon"><ShoppingCart size={26} /></span><span><strong>PURCHASE ORDER LIST</strong><em>REGISTER AND TRACK PURCHASE ORDERS</em></span></div>
+      </div>
+      <nav className="tabs" aria-label="Purchase order list sections">
+        <button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button>
+        <button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button>
+      </nav>
+      {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+      {tab === "fillup" ? <section className="form-layout single-column"><div className="form-card glass-card po-list-form-card">
+        <div className="section-title"><div className="icon-tile po-list"><ShoppingCart size={20} /></div><div><h2>New purchase order</h2><p className="muted">Enter the purchase order and supplier details.</p></div></div>
+        <form className="po-list-form" onSubmit={savePurchaseOrder}>
+          <div className="po-list-fields">
+            <Field label="PO NO." required value={form.poNo} onChange={(value) => updateForm("poNo", value)} />
+            <Field label="DATE" type="date" required value={form.date} onChange={(value) => updateForm("date", value)} />
+            <Field label="DATE RECEIVED" type="date" required value={form.dateReceived} onChange={(value) => updateForm("dateReceived", value)} />
+            <Field label="PR NO." required value={form.prNo} onChange={(value) => updateForm("prNo", value)} />
+            <Field label="DATE PR" type="date" required value={form.datePr} onChange={(value) => updateForm("datePr", value)} />
+            <Field label="Amount" type="number" min="0" step="0.01" required value={form.amount} onChange={(value) => updateForm("amount", value)} />
+            <Field label="SUPPLIER" required value={form.supplier} onChange={(value) => setForm((current) => ({ ...current, supplier: value, address: "", tin: "" }))} onBlur={lookupSupplier} />
+            <Field label="ADDRESS" value={form.address} onChange={(value) => updateForm("address", value)} />
+            <Field label="TIN" value={form.tin} onChange={(value) => updateForm("tin", value)} />
+          </div>
+          {supplierLookup && <p className="muted small po-supplier-lookup">Looking up saved supplier details...</p>}
+          <button className="primary-button wide po-list-save" disabled={saving}>{saving ? "Saving..." : "Save purchase order"} <Check size={17} /></button>
+        </form>
+      </div></section> : <section className="database-card po-list-database-card">
+        <div className="database-toolbar po-list-database-toolbar">
+          <div className="po-list-database-title"><div><h2>Purchase orders</h2><span className="sort-hint">Showing up to 10 latest records per page · filter applies to this page</span></div>
+            <form className="po-list-search" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(searchText); }}>
+              <label className="po-filter-select"><span className="sr-only">Filter field</span><select value={filterField} onChange={(event) => setFilterField(event.target.value)}><option value="all">All fields</option><option value="poNo">PO NO.</option><option value="prNo">PR NO.</option><option value="supplier">SUPPLIER</option><option value="address">ADDRESS</option><option value="tin">TIN</option></select></label>
+              <div className="search-box"><Search size={17} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Filter this page..." aria-label="Filter current purchase order page" /></div>
+              <button className="secondary-button" type="submit"><Search size={16} /> Search</button>
+            </form>
+          </div>
+          <div className="toolbar-actions po-list-actions">
+            <input ref={fileInput} className="po-list-file-input" type="file" accept=".xlsx" onChange={readImportFile} />
+            <button className="secondary-button" onClick={openImport}><Upload size={16} /> Import Excel</button>
+            <button className="secondary-button" onClick={exportVisibleRows} disabled={!filteredRecords.length}><FileSpreadsheet size={16} /> Export visible</button>
+          </div>
+        </div>
+        {loadError && <p className="form-error po-list-load-error" role="alert">{loadError}</p>}
+        <div className="table-wrap po-list-table-wrap">
+          <table className="po-list-table"><thead><tr>{["PO NO.", "DATE", "DATE RECEIVED", "PR NO.", "DATE PR", "Amount", "SUPPLIER", "ADDRESS", "TIN"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead>
+            <tbody>{filteredRecords.map((record) => <tr key={record.id}>
+              <td><strong>{record.poNo || "—"}</strong></td><td>{displayDate(record.date)}</td><td>{displayDate(record.dateReceived)}</td><td>{record.prNo || "—"}</td><td>{displayDate(record.datePr)}</td><td className="po-amount-cell">{formatPurchaseOrderAmount(record.amount)}</td><td>{record.supplier || "—"}</td><td>{record.address || "—"}</td><td>{record.tin || "—"}</td>
+            </tr>)}</tbody>
+          </table>
+          {loadingPage && <div className="po-list-loading" role="status">Syncing this page…</div>}
+          {!loadingPage && !loadError && !filteredRecords.length && <EmptyState icon={<Database />} title={records.length ? "No matching purchase orders" : "No purchase orders yet"} text={records.length ? "Try another filter or page." : "Saved and imported purchase orders will appear here."} />}
+        </div>
+        <div className="po-list-pagination"><span>Page {page} · {filteredRecords.length} visible / {records.length} loaded</span><div><button className="secondary-button" disabled={page === 1 || loadingPage} onClick={() => setPage((current) => Math.max(1, current - 1))}><ChevronLeft size={16} /> Previous</button><button className="secondary-button" disabled={!canGoNext || loadingPage} onClick={goToNextPage}>Next <ChevronRight size={16} /></button></div></div>
+      </section>}
+    </main>
+    {importRows && <Modal title="Preview purchase order import" className="po-list-import-modal" onClose={() => { if (!importing) { setImportRows(null); setImportError(""); } }}>
+      <div className="po-import-toolbar"><label><input type="checkbox" checked={allImportRowsSelected} onChange={toggleAllImportRows} /> Select all rows</label><span>{selectedImportRows.size} of {importRows.length} selected</span></div>
+      {importError && <p className="form-error" role="alert">{importError}</p>}
+      <div className="table-wrap po-import-table-wrap"><table className="po-import-table"><thead><tr><th>Select</th>{["PO NO.", "DATE", "DATE RECEIVED", "PR NO.", "DATE PR", "Amount", "SUPPLIER", "ADDRESS", "TIN", "Validation"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead><tbody>
+        {importRows.map((row, index) => <tr key={`${row.poNo}-${index}`} className={row.validationError ? "po-import-invalid" : ""}>
+          <td><input type="checkbox" checked={selectedImportRows.has(index)} onChange={() => toggleImportRow(index)} aria-label={`Select imported row ${index + 1}`} /></td><td>{row.poNo || "—"}</td><td>{row.date || "—"}</td><td>{row.dateReceived || "—"}</td><td>{row.prNo || "—"}</td><td>{row.datePr || "—"}</td><td>{formatPurchaseOrderAmount(row.amount)}</td><td>{row.supplier || "—"}</td><td>{row.address || "—"}</td><td>{row.tin || "—"}</td><td>{row.validationError || "Ready"}</td>
+        </tr>)}
+      </tbody></table></div>
+      <div className="po-import-actions"><button className="secondary-button" disabled={importing} onClick={() => { setImportRows(null); setImportError(""); }}>Cancel</button><button className="primary-button" disabled={importing || !selectedImportRows.size} onClick={importSelectedRows}>{importing ? "Importing..." : `Import ${selectedImportRows.size} selected`}</button></div>
+    </Modal>}
+    {importError && !importRows && <Notice notice={{ type: "error", text: importError }} onClose={() => setImportError("")} />}
+  </div>;
+}
+
+function IarWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, setNotice }) {
+  const [tab, setTab] = useState(() => restoreTab(IAR_TAB_KEY));
   const [prNumber, setPrNumber] = useState("");
   const [records, setRecords] = useState([]);
   const [selected, setSelected] = useState([]);
@@ -410,6 +872,7 @@ function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
   useEffect(() => onValue(ref(database, "iarRecords"), (snapshot) => {
     setRecords(Object.entries(snapshot.val() || {}).map(([id, record]) => ({ id, ...record })));
   }, () => setNotice({ type: "error", text: "Unable to load IAR records. Check your Firebase Realtime Database rules." })), [setNotice]);
+  useEffect(() => sessionStorage.setItem(IAR_TAB_KEY, tab), [tab]);
 
   const toggleSelected = (id) => setSelected((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const toggleAll = () => setSelected(allSelected ? [] : filteredRecords.map((record) => record.id));
@@ -487,7 +950,7 @@ function IarWorkspace({ currentUser, onBack, onLogout, notice, setNotice }) {
   };
 
   return <div className="app-shell">
-    <Header currentUser={currentUser} onLogout={onLogout} />
+    <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="page-content workspace">
       <div className="workspace-heading iar-workspace-heading"><button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button><div className="system-title iar"><span className="system-title-icon"><ClipboardList size={28} /></span><span><strong>IAR</strong><em>PR SERIES TRACKING</em></span></div></div>
       <nav className="tabs" aria-label="IAR sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => { setTab("fillup"); setEditMode(false); setSelected([]); }}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
@@ -512,23 +975,24 @@ function IdentifierPreview({ mode, month, day, series, prNumber }) {
   return <strong className="identifier-preview">{mode === "PC" ? "IAR: PC-" : "RIS: "}{month}-{day}-<span className="series-number">{series}</span></strong>;
 }
 
-function PersonChoice({ person, onChoose, onBack }) {
-  return <div className="app-shell"><Header currentUser={person} onLogout={onBack} /><main className="page-content choice-page">
+function PersonChoice({ person, currentUser, onChoose, onBack, onLogout, onUserUpdated }) {
+  return <div className="app-shell"><Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} /><main className="page-content choice-page">
     <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button>
     <div className="choice-heading"><div className="avatar large">{(person.name || person.id).slice(0, 1).toUpperCase()}</div><p className="eyebrow">PERSON SELECTED</p><h1>{person.name || person.id}</h1><p className="muted">@{person.id} · {person.role || "Personnel"}</p></div>
     <div className="choice-grid"><button className="choice-card pc" onClick={() => onChoose("PC")}><span className="choice-icon"><ClipboardList size={26} /></span><span><strong>PC</strong><small>Personnel Clearance</small><em>Manage IAR identifiers</em></span><ArrowRight size={20} /></button><button className="choice-card ris" onClick={() => onChoose("RIS")}><span className="choice-icon"><Database size={26} /></span><span><strong>RIS</strong><small>Records Information System</small><em>Manage RIS identifiers</em></span><ArrowRight size={20} /></button></div>
   </main></div>;
 }
 
-function Workspace({ person, mode, onModeChange, onBack, onDirectory, notice, setNotice }) {
-  const [tab, setTab] = useState("fillup");
+function Workspace({ person, currentUser, mode, onModeChange, onBack, onLogout, onUserUpdated, notice, setNotice }) {
+  const [tab, setTab] = useState(() => restoreTab(PC_RIS_TAB_KEY));
   const activeMode = modeLabel(mode);
   const switchMode = (nextMode) => {
     if (nextMode === mode) return;
     onModeChange(nextMode);
     setNotice({ type: "success", text: `Switched to ${nextMode}.` });
   };
-  return <div className="app-shell"><Header currentUser={person} onLogout={onDirectory} /><main className="page-content workspace">
+  useEffect(() => sessionStorage.setItem(PC_RIS_TAB_KEY, tab), [tab]);
+  return <div className="app-shell"><Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} /><main className="page-content workspace">
     <div className="workspace-heading"><button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Directory</button><div className="workspace-title-row"><div className={`system-title ${mode.toLowerCase()}`}><span className="system-title-icon">{mode === "PC" ? <ClipboardList size={28} /> : <Database size={28} />}</span><span><strong>{activeMode.short}</strong><em>{activeMode.title}</em></span></div><h1>{person.name || person.id}</h1></div><div className="mode-controls"><div className="mode-switcher" role="group" aria-label="Switch record system"><button className={mode === "PC" ? "active pc" : ""} aria-pressed={mode === "PC"} onClick={() => switchMode("PC")}>PC</button><button className={mode === "RIS" ? "active ris" : ""} aria-pressed={mode === "RIS"} onClick={() => switchMode("RIS")}>RIS</button></div></div></div>
     <nav className="tabs"><button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
     {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
@@ -586,9 +1050,78 @@ function RecordsDatabase({ person, mode, setNotice }) {
   return <section className="database-card"><div className="database-toolbar"><div><form className="database-search" onSubmit={(event) => { event.preventDefault(); setSearchQuery(search); }}><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search identifiers..." aria-label={`Search ${mode} identifiers`} /></div><button className="secondary-button" type="submit"><Search size={16} /> Search</button></form><span className="sort-hint">Sorted by month, day, then series</span></div><div className="toolbar-actions"><button className="secondary-button" onClick={exportExcel}><Download size={16} /> Export Excel</button><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Delete {selected.length ? `(${selected.length})` : ""}</button></div></div><div className="table-wrap"><table><thead><tr><th><input type="checkbox" checked={filtered.length > 0 && selected.length === filtered.length} onChange={toggleAll} /></th><th>Identifier</th><th>Month</th><th>Day</th><th>Series</th><th>Created</th><th /></tr></thead><tbody>{filtered.map((record) => <tr key={record.id}><td><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggle(record.id)} /></td><td><strong>{record.identifier}</strong></td><td>{record.month}</td><td>{record.day}</td><td>{record.series}</td><td>{new Date(record.createdAt).toLocaleDateString()}</td><td><button className="icon-button" title="Edit record" onClick={() => setEditing(record)}><FilePenLine size={16} /></button></td></tr>)}</tbody></table>{!filtered.length && <EmptyState icon={<Database />} title={records.length ? `No matching ${mode} records` : "No records yet"} text={records.length ? "Try another search." : "Saved identifiers will appear here."} />}</div>{editing && <Modal title="Edit record" onClose={() => setEditing(null)}><form className="modal-form" onSubmit={saveEdit}><div className="field-grid"><Field label="Month" type="number" value={String(editing.month)} onChange={(value) => setEditing({ ...editing, month: value })} /><Field label="Day" type="number" value={String(editing.day)} onChange={(value) => setEditing({ ...editing, day: value })} /><Field label="Series" type="number" value={String(editing.series)} onChange={(value) => setEditing({ ...editing, series: value })} /></div><div className="preview"><span>Updated identifier</span><IdentifierPreview mode={mode} month={editing.month} day={editing.day} series={editing.series} /></div><button className="primary-button wide">Save changes <Check size={17} /></button></form></Modal>}</section>;
 }
 
-function Header({ currentUser, onLogout }) {
+function Header({ currentUser, onLogout, onUserUpdated }) {
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [passcodeExpanded, setPasscodeExpanded] = useState(false);
+  const [currentPasscode, setCurrentPasscode] = useState("");
+  const [newPasscode, setNewPasscode] = useState("");
+  const [confirmPasscode, setConfirmPasscode] = useState("");
+  const [passcodeError, setPasscodeError] = useState("");
+  const [passcodeSaved, setPasscodeSaved] = useState(false);
+  const [savingPasscode, setSavingPasscode] = useState(false);
+
+  const closeProfile = () => {
+    setProfileOpen(false);
+    setPasscodeExpanded(false);
+    setCurrentPasscode("");
+    setNewPasscode("");
+    setConfirmPasscode("");
+    setPasscodeError("");
+    setPasscodeSaved(false);
+  };
+
+  const savePasscode = async (event) => {
+    event.preventDefault();
+    setPasscodeError("");
+    setPasscodeSaved(false);
+    if (!/^\d{4}$/.test(currentPasscode) || !/^\d{4}$/.test(newPasscode) || !/^\d{4}$/.test(confirmPasscode)) {
+      setPasscodeError("Passcodes must contain exactly 4 digits.");
+      return;
+    }
+    if (String(currentUser.passcode) !== currentPasscode) {
+      setPasscodeError("Current passcode is incorrect.");
+      return;
+    }
+    if (newPasscode !== confirmPasscode) {
+      setPasscodeError("New passcodes do not match.");
+      return;
+    }
+
+    setSavingPasscode(true);
+    try {
+      await update(ref(database, `users/${currentUser.id}`), { passcode: newPasscode });
+      onUserUpdated({ ...currentUser, passcode: newPasscode });
+      setCurrentPasscode("");
+      setNewPasscode("");
+      setConfirmPasscode("");
+      setPasscodeSaved(true);
+    } catch {
+      setPasscodeError("Could not change passcode. Check your Firebase permissions.");
+    } finally {
+      setSavingPasscode(false);
+    }
+  };
+
   return <>
-    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><div className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</div><div className="user-name"><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div><button className="icon-button" onClick={onLogout} title="Sign out" aria-label="Sign out"><LogOut size={17} /></button></div></header>
+    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><button className="profile-trigger" type="button" onClick={() => setProfileOpen(true)} title="Open profile" aria-label="Open profile" aria-haspopup="dialog" aria-expanded={profileOpen}><span className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span></button></div></header>
+    {profileOpen && <Modal title="User profile" onClose={closeProfile} className="profile-modal">
+      <div className="profile-details">
+        <div className="profile-heading"><span className="profile-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span><div><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div></div>
+        <dl className="profile-detail-list"><div><dt>Full name</dt><dd>{currentUser.name || currentUser.id}</dd></div><div><dt>Username</dt><dd>@{currentUser.id}</dd></div><div><dt>Role</dt><dd>{currentUser.role || "Personnel"}</dd></div></dl>
+      </div>
+      <section className={`profile-passcode${passcodeExpanded ? " is-expanded" : ""}`}>
+        <button className="profile-passcode-toggle" type="button" aria-expanded={passcodeExpanded} onClick={() => { setPasscodeExpanded((expanded) => !expanded); setPasscodeError(""); setPasscodeSaved(false); }}><span><KeyRound size={17} /> Change passcode</span><ChevronDown size={18} /></button>
+        {passcodeExpanded && <form className="modal-form profile-passcode-form" onSubmit={savePasscode}>
+          <Field label="Current passcode" type="password" inputMode="numeric" maxLength="4" autoComplete="current-password" required value={currentPasscode} onChange={(value) => setCurrentPasscode(value.replace(/\D/g, "").slice(0, 4))} />
+          <Field label="New passcode" type="password" inputMode="numeric" maxLength="4" autoComplete="new-password" required value={newPasscode} onChange={(value) => setNewPasscode(value.replace(/\D/g, "").slice(0, 4))} />
+          <Field label="Confirm new passcode" type="password" inputMode="numeric" maxLength="4" autoComplete="new-password" required value={confirmPasscode} onChange={(value) => setConfirmPasscode(value.replace(/\D/g, "").slice(0, 4))} />
+          {passcodeError && <p className="form-error" role="alert">{passcodeError}</p>}
+          {passcodeSaved && <p className="profile-passcode-success" role="status">Passcode changed successfully.</p>}
+          <button className="primary-button wide" disabled={savingPasscode}>{savingPasscode ? "Saving..." : "Save new passcode"}</button>
+        </form>}
+      </section>
+      <button className="danger-button profile-signout" type="button" onClick={onLogout}><LogOut size={17} /> Sign out</button>
+    </Modal>}
   </>;
 }
 
@@ -648,5 +1181,26 @@ function Notice({ notice, onClose }) {
 }
 function EmptyState({ icon, title, text }) { return <div className="empty-state">{icon}<strong>{title}</strong><span>{text}</span></div>; }
 function Modal({ title, onClose, children, className = "" }) { return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></div>{children}</div></div>; }
+
+function HubImageModal({ onClose }) {
+  const [isClosing, setIsClosing] = useState(false);
+  const closeTimeout = useRef(null);
+  useEffect(() => () => {
+    if (closeTimeout.current !== null) window.clearTimeout(closeTimeout.current);
+  }, []);
+
+  const closePopup = () => {
+    if (closeTimeout.current !== null) return;
+    setIsClosing(true);
+    closeTimeout.current = window.setTimeout(onClose, 240);
+  };
+
+  return <div className={`hub-image-backdrop${isClosing ? " is-closing" : ""}`} onMouseDown={(event) => event.target === event.currentTarget && closePopup()}>
+    <div className="hub-image-dialog" role="dialog" aria-modal="true" aria-label="NIA Property HUB">
+      <button className="hub-image-close" type="button" onClick={closePopup} aria-label="Close popup"><X size={22} /></button>
+      <img className="hub-image" src={`${import.meta.env.BASE_URL}nia-property-hub-popup.jpeg`} alt="NIA Property HUB" />
+    </div>
+  </div>;
+}
 
 export default App;
