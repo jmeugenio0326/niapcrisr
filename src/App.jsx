@@ -35,11 +35,13 @@ import { buildIarExportHtml, buildPoReportHtml, buildRecordExportHtml } from "./
 import { modeLabel } from "./utils/modeLabelUtils";
 import { formatPoReportDatabaseDate, formatPoReportDate, getLocalDateInputValue } from "./utils/poReportUtils";
 import {
-  exportPurchaseOrdersCsv,
+  buildPurchaseOrderSpreadsheetData,
   formatPurchaseOrderAmount,
+  getPurchaseOrderColumnWidths,
   makeSupplierDatabaseKey,
   normalizePurchaseOrderAmount,
   parsePurchaseOrderSheetRows,
+  selectPurchaseOrderSheetRows,
   validatePurchaseOrder
 } from "./utils/purchaseOrderUtils";
 import developerCredit from "./assets/developer-credit.jpg";
@@ -695,7 +697,8 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
     setImportError("");
     try {
       const { default: readXlsxFile } = await import("read-excel-file/browser");
-      const rows = await readXlsxFile(file);
+      const workbook = await readXlsxFile(file);
+      const rows = selectPurchaseOrderSheetRows(workbook);
       const parsedRows = parsePurchaseOrderSheetRows(rows);
       if (!parsedRows.length) throw new Error("No purchase order rows were found in the worksheet.");
       setImportRows(parsedRows.map((record) => ({ ...record, validationError: validatePurchaseOrder(record) })));
@@ -764,14 +767,18 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
     }
   };
 
-  const exportVisibleRows = () => {
-    const blob = new Blob([exportPurchaseOrdersCsv(filteredRecords)], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `purchase-order-list-page-${page}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const exportVisibleRows = async () => {
+    try {
+      const { default: writeXlsxFile } = await import("write-excel-file/browser");
+      await writeXlsxFile(buildPurchaseOrderSpreadsheetData(filteredRecords), {
+        columns: getPurchaseOrderColumnWidths(filteredRecords)
+      }).toFile(`purchase-order-list-page-${page}.xlsx`);
+    } catch (error) {
+      setNotice({
+        type: "error",
+        text: error instanceof Error ? `Could not export purchase orders: ${error.message}` : "Could not export purchase orders."
+      });
+    }
   };
 
   const goToNextPage = () => {

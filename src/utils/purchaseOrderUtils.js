@@ -56,7 +56,9 @@ export function normalizePurchaseOrderAmount(value) {
 }
 
 export function parsePurchaseOrderSheetRows(rows) {
+  if (!Array.isArray(rows)) throw new Error("The worksheet contains no readable rows.");
   const headerRowIndex = rows.findIndex((row) => {
+    if (!Array.isArray(row)) return false;
     const headerValues = row.map(normalizedHeader);
     return fieldHeaders.poNo.some((alias) => headerValues.includes(alias))
       && fieldHeaders.supplier.some((alias) => headerValues.includes(alias));
@@ -75,7 +77,7 @@ export function parsePurchaseOrderSheetRows(rows) {
   }
 
   return rows.slice(headerRowIndex + 1)
-    .filter((row) => row.some((cell) => String(cell ?? "").trim()))
+    .filter((row) => Array.isArray(row) && row.some((cell) => String(cell ?? "").trim()))
     .map((row) => {
       const read = (field) => row[columns[field]] ?? "";
       return {
@@ -120,26 +122,60 @@ export function formatPurchaseOrderAmount(value) {
   return Number.isFinite(amount) ? amount.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(value ?? "");
 }
 
-function csvCell(value) {
-  const text = String(value ?? "");
-  const safeText = /^\s*[=+\-@]/.test(text) ? `'${text}` : text;
-  return `"${safeText.replace(/"/g, '""')}"`;
+function hasPurchaseOrderHeaders(rows) {
+  return rows.some((row) => {
+    if (!Array.isArray(row)) return false;
+    const headerValues = row.map(normalizedHeader);
+    return fieldHeaders.poNo.some((alias) => headerValues.includes(alias))
+      && fieldHeaders.supplier.some((alias) => headerValues.includes(alias));
+  });
 }
 
-export function exportPurchaseOrdersCsv(records) {
-  const rows = [
-    PURCHASE_ORDER_HEADERS,
-    ...records.map((record) => [
-      record.poNo,
-      record.date,
-      record.dateReceived,
-      record.prNo,
-      record.datePr,
-      formatPurchaseOrderAmount(record.amount),
-      record.supplier,
-      record.address,
-      record.tin
-    ])
+export function selectPurchaseOrderSheetRows(workbook) {
+  if (!Array.isArray(workbook)) throw new Error("The spreadsheet does not contain readable worksheets.");
+  if (!workbook.length || Array.isArray(workbook[0])) return workbook;
+
+  const worksheets = workbook.map((sheet) => sheet?.data).filter(Array.isArray);
+  if (!worksheets.length) throw new Error("The spreadsheet does not contain readable worksheets.");
+  return worksheets.find(hasPurchaseOrderHeaders) || worksheets[0];
+}
+
+function purchaseOrderValues(record) {
+  return [
+    record.poNo,
+    record.date,
+    record.dateReceived,
+    record.prNo,
+    record.datePr,
+    record.amount,
+    record.supplier,
+    record.address,
+    record.tin
   ];
-  return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+}
+
+export function buildPurchaseOrderSpreadsheetData(records) {
+  const headerRow = PURCHASE_ORDER_HEADERS.map((value) => ({
+    type: String,
+    value,
+    fontWeight: "bold"
+  }));
+  const dataRows = records.map((record) => purchaseOrderValues(record).map((value, index) => {
+    if (index === 5 && String(value ?? "").trim()) {
+      const amount = Number(String(value).replace(/,/g, ""));
+      if (Number.isFinite(amount)) return { type: Number, value: amount, format: "#,##0.00" };
+    }
+    return { type: String, value: String(value ?? "") };
+  }));
+  return [headerRow, ...dataRows];
+}
+
+export function getPurchaseOrderColumnWidths(records) {
+  return PURCHASE_ORDER_HEADERS.map((header, index) => {
+    const longestValue = records.reduce((longest, record) => {
+      const value = purchaseOrderValues(record)[index];
+      return Math.max(longest, String(value ?? "").length);
+    }, header.length);
+    return { width: Math.min(60, Math.max(12, longestValue + 2)) };
+  });
 }
