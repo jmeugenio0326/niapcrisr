@@ -543,6 +543,13 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   const [loadingPage, setLoadingPage] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [selectedRecordIds, setSelectedRecordIds] = useState(new Set());
+  const [editingRecord, setEditingRecord] = useState(null);
+  const [editForm, setEditForm] = useState({ poNo: "", date: "", dateReceived: "", prNo: "", datePr: "", amount: "", supplier: "", address: "", tin: "" });
+  const [editError, setEditError] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [showRemoveConfirmation, setShowRemoveConfirmation] = useState(false);
+  const [removingSelected, setRemovingSelected] = useState(false);
   const [supplierLookup, setSupplierLookup] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
@@ -569,6 +576,8 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
     });
   }, [records, appliedSearch, filterField, page, searchResults]);
   const recordCount = searchResults === null ? records.length : searchResults.length;
+  const allVisibleSelected = Boolean(filteredRecords.length)
+    && filteredRecords.every((record) => selectedRecordIds.has(record.id));
   const invalidSelectedRows = (importRows || []).filter((row, index) => selectedImportRows.has(index) && row.validationError);
   const allImportRowsSelected = Boolean(importRows?.length) && selectedImportRows.size === importRows.length;
 
@@ -578,6 +587,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
     if (tab !== "database") {
       setRecords([]);
       setSearchResults(null);
+      setSelectedRecordIds(new Set());
       setLoadError("");
       setLoadingPage(false);
       return undefined;
@@ -635,6 +645,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
     const searchTerm = searchText.trim();
     setAppliedSearch(searchTerm);
     setPage(1);
+    setSelectedRecordIds(new Set());
 
     if (filterField !== "poNo" || !searchTerm) {
       setSearchResults(null);
@@ -658,6 +669,109 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
       setNotice({ type: "error", text: "Unable to search purchase orders. Check your Firebase permissions." });
     } finally {
       setSearching(false);
+    }
+  };
+
+  const toggleSelectedRecord = (recordId) => setSelectedRecordIds((current) => {
+    const next = new Set(current);
+    if (next.has(recordId)) next.delete(recordId);
+    else next.add(recordId);
+    return next;
+  });
+
+  const toggleVisibleRecords = () => setSelectedRecordIds((current) => {
+    const next = new Set(current);
+    if (allVisibleSelected) filteredRecords.forEach((record) => next.delete(record.id));
+    else filteredRecords.forEach((record) => next.add(record.id));
+    return next;
+  });
+
+  const openEditPurchaseOrder = (record) => {
+    setEditingRecord(record);
+    setEditForm({
+      poNo: record.poNo || "",
+      date: record.date || "",
+      dateReceived: record.dateReceived || "",
+      prNo: record.prNo || "",
+      datePr: record.datePr || "",
+      amount: record.amount === null || record.amount === undefined ? "" : String(record.amount),
+      supplier: record.supplier || "",
+      address: record.address || "",
+      tin: record.tin || ""
+    });
+    setEditError("");
+  };
+
+  const saveEditedPurchaseOrder = async (event) => {
+    event.preventDefault();
+    if (!editingRecord) return;
+    const cleaned = {
+      poNo: editForm.poNo.trim(),
+      date: editForm.date,
+      dateReceived: editForm.dateReceived,
+      prNo: editForm.prNo.trim(),
+      datePr: editForm.datePr,
+      amount: normalizePurchaseOrderAmount(editForm.amount),
+      supplier: editForm.supplier.trim(),
+      address: editForm.address.trim(),
+      tin: editForm.tin.trim()
+    };
+    const validationError = validatePurchaseOrder(cleaned);
+    if (validationError) {
+      setEditError(validationError);
+      return;
+    }
+
+    setSavingEdit(true);
+    setEditError("");
+    try {
+      const { id, ...existingRecord } = editingRecord;
+      const updatedRecord = {
+        ...existingRecord,
+        ...cleaned,
+        amount: String(cleaned.amount ?? "").trim() ? Number(cleaned.amount) : ""
+      };
+      await update(ref(database), {
+        [`purchaseOrders/${id}`]: updatedRecord,
+        ...supplierUpdate(updatedRecord)
+      });
+      setEditingRecord(null);
+      setSelectedRecordIds(new Set());
+      setSearchResults(null);
+      setSearchText("");
+      setAppliedSearch("");
+      setPage(1);
+      setPageCursors([null]);
+      setLastPage(null);
+      setNotice({ type: "success", text: "Purchase order updated successfully." });
+    } catch {
+      setEditError("Could not update this purchase order. Check your Firebase permissions.");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const removeSelectedPurchaseOrders = async () => {
+    const ids = [...selectedRecordIds];
+    if (!ids.length) return;
+    setRemovingSelected(true);
+    try {
+      const updates = Object.fromEntries(ids.map((id) => [`purchaseOrders/${id}`, null]));
+      await update(ref(database), updates);
+      setShowRemoveConfirmation(false);
+      setSelectedRecordIds(new Set());
+      setSearchResults(null);
+      setSearchText("");
+      setAppliedSearch("");
+      setPage(1);
+      setPageCursors([null]);
+      setLastPage(null);
+      setNotice({ type: "success", text: `Removed ${ids.length} purchase order${ids.length === 1 ? "" : "s"}.` });
+    } catch {
+      setShowRemoveConfirmation(false);
+      setNotice({ type: "error", text: "Could not remove the selected purchase orders. Check your Firebase permissions." });
+    } finally {
+      setRemovingSelected(false);
     }
   };
 
@@ -804,6 +918,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
       await update(ref(database), updates);
       setImportRows(null);
       setSelectedImportRows(new Set());
+      setSelectedRecordIds(new Set());
       setPage(1);
       setPageCursors([null]);
       setLastPage(null);
@@ -870,7 +985,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
         </form>
       </div></section> : <section className="database-card po-list-database-card">
         <div className="database-toolbar po-list-database-toolbar">
-          <div className="po-list-database-title"><div><h2>Purchase orders</h2><span className="sort-hint">10 per page · PO series sorted ascending · PO number search checks all records</span></div>
+          <div className="po-list-database-title"><div><h2>Purchase orders</h2><span className="sort-hint">10 per page · click a row to edit · select rows to remove</span></div>
             <form className="po-list-search" onSubmit={searchPurchaseOrders}>
               <label className="po-filter-select"><span className="sr-only">Filter field</span><select value={filterField} onChange={(event) => setFilterField(event.target.value)}><option value="all">All fields</option><option value="poNo">PO NO.</option><option value="prNo">PR NO.</option><option value="supplier">SUPPLIER</option><option value="address">ADDRESS</option><option value="tin">TIN</option></select></label>
               <div className="search-box"><Search size={17} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder={filterField === "poNo" ? "Search all PO numbers..." : "Filter this page..."} aria-label={filterField === "poNo" ? "Search all purchase order numbers" : "Filter current purchase order page"} /></div>
@@ -879,15 +994,22 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
           </div>
           <div className="toolbar-actions po-list-actions">
             <input ref={fileInput} className="po-list-file-input" type="file" accept=".xlsx" onChange={readImportFile} />
+            <button className="danger-button" onClick={() => setShowRemoveConfirmation(true)} disabled={!selectedRecordIds.size || removingSelected}><Trash2 size={16} /> Remove selected{selectedRecordIds.size ? ` (${selectedRecordIds.size})` : ""}</button>
             <button className="secondary-button" onClick={openImport}><Upload size={16} /> Import Excel</button>
             <button className="secondary-button" onClick={exportVisibleRows} disabled={!filteredRecords.length}><FileSpreadsheet size={16} /> Export visible</button>
           </div>
         </div>
         {loadError && <p className="form-error po-list-load-error" role="alert">{loadError}</p>}
         <div className="table-wrap po-list-table-wrap">
-          <table className="po-list-table"><thead><tr>{["PO NO.", "DATE", "DATE RECEIVED", "PR NO.", "DATE PR", "Amount", "SUPPLIER", "ADDRESS", "TIN"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead>
-            <tbody>{filteredRecords.map((record) => <tr key={record.id}>
-              <td><strong>{record.poNo || "—"}</strong></td><td>{displayDate(record.date)}</td><td>{displayDate(record.dateReceived)}</td><td>{record.prNo || "—"}</td><td>{displayDate(record.datePr)}</td><td className="po-amount-cell">{formatPurchaseOrderAmount(record.amount)}</td><td>{record.supplier || "—"}</td><td>{record.address || "—"}</td><td>{record.tin || "—"}</td>
+          <table className="po-list-table"><thead><tr><th><input type="checkbox" checked={allVisibleSelected} onChange={toggleVisibleRecords} aria-label="Select all visible purchase orders" /></th>{["PO NO.", "DATE", "DATE RECEIVED", "PR NO.", "DATE PR", "Amount", "SUPPLIER", "ADDRESS", "TIN"].map((heading) => <th key={heading}>{heading}</th>)}</tr></thead>
+            <tbody>{filteredRecords.map((record) => <tr key={record.id} className="po-list-clickable-row" tabIndex={0} aria-label={`Edit purchase order ${record.poNo || ""}`} title="Click to edit this purchase order" onClick={() => openEditPurchaseOrder(record)} onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                openEditPurchaseOrder(record);
+              }
+            }}>
+              <td onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={selectedRecordIds.has(record.id)} onChange={() => toggleSelectedRecord(record.id)} aria-label={`Select purchase order ${record.poNo || record.id}`} /></td><td><strong>{record.poNo || "—"}</strong></td><td>{displayDate(record.date)}</td><td>{displayDate(record.dateReceived)}</td><td>{record.prNo || "—"}</td><td>{displayDate(record.datePr)}</td><td className="po-amount-cell">{formatPurchaseOrderAmount(record.amount)}</td><td>{record.supplier || "—"}</td><td>{record.address || "—"}</td><td>{record.tin || "—"}</td>
             </tr>)}</tbody>
           </table>
           {(loadingPage || searching) && <div className="po-list-loading" role="status">{searching ? "Searching purchase orders…" : "Syncing this page…"}</div>}
@@ -896,6 +1018,40 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
         <div className="po-list-pagination"><span>Page {page} · {filteredRecords.length} visible / {recordCount} {searchResults === null ? "loaded" : "matches"}</span><div><button className="secondary-button" disabled={page === 1 || loadingPage || searching} onClick={() => setPage((current) => Math.max(1, current - 1))}><ChevronLeft size={16} /> Previous</button><button className="secondary-button" disabled={!canGoNext || loadingPage || searching} onClick={goToNextPage}>Next <ChevronRight size={16} /></button></div></div>
       </section>}
     </main>
+    {editingRecord && <Modal title="Edit purchase order" className="po-list-edit-modal" onClose={() => {
+      if (!savingEdit) {
+        setEditingRecord(null);
+        setEditError("");
+      }
+    }}>
+      <form className="po-list-edit-form" onSubmit={saveEditedPurchaseOrder}>
+        <div className="po-list-edit-fields">
+          <Field label="PO NO." value={editForm.poNo} onChange={(value) => setEditForm((current) => ({ ...current, poNo: value }))} />
+          <Field label="DATE" type="date" value={editForm.date} onChange={(value) => setEditForm((current) => ({ ...current, date: value }))} />
+          <Field label="DATE RECEIVED" type="date" value={editForm.dateReceived} onChange={(value) => setEditForm((current) => ({ ...current, dateReceived: value }))} />
+          <Field label="PR NO." value={editForm.prNo} onChange={(value) => setEditForm((current) => ({ ...current, prNo: value }))} />
+          <Field label="DATE PR" type="date" value={editForm.datePr} onChange={(value) => setEditForm((current) => ({ ...current, datePr: value }))} />
+          <Field label="Amount" type="number" min="0" step="0.01" value={editForm.amount} onChange={(value) => setEditForm((current) => ({ ...current, amount: value }))} />
+          <Field label="SUPPLIER" value={editForm.supplier} onChange={(value) => setEditForm((current) => ({ ...current, supplier: value }))} />
+          <Field label="ADDRESS" value={editForm.address} onChange={(value) => setEditForm((current) => ({ ...current, address: value }))} />
+          <Field label="TIN" value={editForm.tin} onChange={(value) => setEditForm((current) => ({ ...current, tin: value }))} />
+        </div>
+        {editError && <p className="form-error" role="alert">{editError}</p>}
+        <div className="po-list-edit-actions">
+          <button className="secondary-button" type="button" disabled={savingEdit} onClick={() => setEditingRecord(null)}>Cancel</button>
+          <button className="primary-button" disabled={savingEdit}>{savingEdit ? "Saving..." : "Save changes"} <Check size={16} /></button>
+        </div>
+      </form>
+    </Modal>}
+    {showRemoveConfirmation && <Modal title="Remove selected purchase orders?" className="po-list-remove-modal" onClose={() => {
+      if (!removingSelected) setShowRemoveConfirmation(false);
+    }}>
+      <p className="muted">This will permanently remove {selectedRecordIds.size} selected purchase order{selectedRecordIds.size === 1 ? "" : "s"}.</p>
+      <div className="po-list-edit-actions">
+        <button className="secondary-button" disabled={removingSelected} onClick={() => setShowRemoveConfirmation(false)}>Cancel</button>
+        <button className="danger-button" disabled={removingSelected} onClick={removeSelectedPurchaseOrders}>{removingSelected ? "Removing..." : "Remove selected"} <Trash2 size={16} /></button>
+      </div>
+    </Modal>}
     {importRows && <Modal title="Preview purchase order import" className="po-list-import-modal" onClose={() => { if (!importing) { setImportRows(null); setImportError(""); } }}>
       <div className="po-import-toolbar"><label><input type="checkbox" checked={allImportRowsSelected} onChange={toggleAllImportRows} /> Select all rows</label><span>{selectedImportRows.size} of {importRows.length} selected</span></div>
       {importError && <p className="form-error" role="alert">{importError}</p>}
