@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
+  GripVertical,
   Check,
   ClipboardList,
   ChevronDown,
@@ -14,7 +15,10 @@ import {
   KeyRound,
   LogOut,
   Plus,
+  Pencil,
+  QrCode,
   Search,
+  Settings,
   ShoppingCart,
   Trash2,
   UserPlus,
@@ -48,6 +52,7 @@ import {
 } from "./utils/purchaseOrderUtils";
 import developerCredit from "./assets/developer-credit.jpg";
 import developerAvatar from "./assets/developer-avatar.png";
+import { OfficerAvatar, OFFICER_AVATARS } from "./components/OfficerAvatar";
 
 const emptyForm = { month: "", day: "", series: "1" };
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
@@ -60,6 +65,48 @@ const PC_RIS_TAB_KEY = "pcrsir-pc-ris-tab";
 const IAR_TAB_KEY = "pcrsir-iar-tab";
 const PO_REPORT_TAB_KEY = "pcrsir-po-report-tab";
 const PO_LIST_TAB_KEY = "pcrsir-po-list-tab";
+const PROPERTY_TAG_QR_SETTINGS_KEY = "property-tag-qr-settings";
+const DEFAULT_PROPERTY_TAG_QR_SETTINGS = { name: "Property Tag QR", url: "https://proptagqr.lovable.app/" };
+const SYSTEM_DIRECTORY_ORDER_KEY = "system-directory-order";
+const DEFAULT_SYSTEM_DIRECTORY_ORDER = ["pc-ris", "iar", "po-report", "purchase-order-list", "property-tag-qr"];
+
+function restoreSystemDirectoryOrder() {
+  const serializedOrder = localStorage.getItem(SYSTEM_DIRECTORY_ORDER_KEY);
+  if (!serializedOrder) return DEFAULT_SYSTEM_DIRECTORY_ORDER;
+  try {
+    const savedOrder = JSON.parse(serializedOrder);
+    if (!Array.isArray(savedOrder)) return DEFAULT_SYSTEM_DIRECTORY_ORDER;
+    const validOrder = savedOrder.filter((id, index) =>
+      DEFAULT_SYSTEM_DIRECTORY_ORDER.includes(id) && savedOrder.indexOf(id) === index
+    );
+    return [...validOrder, ...DEFAULT_SYSTEM_DIRECTORY_ORDER.filter((id) => !validOrder.includes(id))];
+  } catch {
+    return DEFAULT_SYSTEM_DIRECTORY_ORDER;
+  }
+}
+
+function isHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function restorePropertyTagQrSettings() {
+  const serializedSettings = localStorage.getItem(PROPERTY_TAG_QR_SETTINGS_KEY);
+  if (!serializedSettings) return DEFAULT_PROPERTY_TAG_QR_SETTINGS;
+  try {
+    const settings = JSON.parse(serializedSettings);
+    if (typeof settings.name !== "string" || !settings.name.trim() || typeof settings.url !== "string" || !isHttpUrl(settings.url)) {
+      return DEFAULT_PROPERTY_TAG_QR_SETTINGS;
+    }
+    return { name: settings.name.trim(), url: settings.url };
+  } catch {
+    return DEFAULT_PROPERTY_TAG_QR_SETTINGS;
+  }
+}
 
 function restoreTab(key) {
   return sessionStorage.getItem(key) === "database" ? "database" : "fillup";
@@ -347,12 +394,12 @@ function Login({ onLogin, lockedUser }) {
     <main className={lockedUser ? "login-shell session-locked" : "login-shell"}>
       <section className="login-panel">
         <img className="brand-mark" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="National Irrigation Administration logo" />
-        <p className="eyebrow">NIA • Property HUB</p>
+        {!lockedUser && <p className="eyebrow">NIA • Property HUB</p>}
         <h1>{lockedUser ? "Session locked." : "Welcome back."}</h1>
-        <p className="muted login-intro">{lockedUser ? "Enter your passcode to continue." : "Sign in to continue."}</p>
+        <p className="muted login-intro">{lockedUser ? "Enter your passcode" : "Sign in to continue."}</p>
         <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="login-form">
-          {usernameLocked ? <div className="passcode-session"><div><span className="muted small">{lockedUser ? "Session locked for" : "Signing in as"}</span><strong>{username}</strong></div>{!lockedUser && <button type="button" className="text-button" onClick={() => { setUsernameLocked(false); setUsername(""); setDigits(["", "", "", ""]); }}>Change account</button>}</div> : <><label htmlFor="username">Username / ID</label><input id="username" value={username} onChange={(event) => { setUsername(event.target.value); setDigits(["", "", "", ""]); }} placeholder="Enter your username" autoComplete="username" /> </>}
-          <div className="label-row"><label>4-digit passcode</label></div>
+          {usernameLocked ? <div className={`passcode-session${lockedUser ? " locked-passcode-session" : ""}`}><div>{!lockedUser && <span className="muted small">Signing in as</span>}<strong>{username}</strong></div>{!lockedUser && <button type="button" className="text-button" onClick={() => { setUsernameLocked(false); setUsername(""); setDigits(["", "", "", ""]); }}>Change account</button>}</div> : <><label htmlFor="username">Username / ID</label><input id="username" value={username} onChange={(event) => { setUsername(event.target.value); setDigits(["", "", "", ""]); }} placeholder="Enter your username" autoComplete="username" /> </>}
+          {!lockedUser && <div className="label-row"><label>4-digit passcode</label></div>}
           <div key={invalidAttempt} className={`passcode-row${invalidAttempt ? " invalid-attempt" : ""}`}>
             {digits.map((digit, index) => <input key={index} id={`passcode-${index}`} type="password" inputMode="numeric" autoComplete={index === 0 ? "one-time-code" : "off"} maxLength="4" value={digit} onChange={(event) => changeDigit(event.target.value, index)} onKeyDown={(event) => event.key === "Backspace" && !digit && previousPasscodeIndex(index, digit) !== index && document.getElementById(`passcode-${index - 1}`)?.focus()} aria-label={`Passcode digit ${index + 1}`} aria-invalid={Boolean(error)} aria-describedby={error ? "login-error" : undefined} autoFocus={Boolean(lockedUser && index === 0)} />)}
           </div>
@@ -389,7 +436,7 @@ function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, o
 
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
-    <main className="page-content">
+    <main className="page-content directory-page">
       <div className="directory-navigation"><button className="back-button" onClick={onBackToSystems}><ArrowLeft size={16} /> Systems</button></div>
       <div className="page-heading"><div><p className="eyebrow">DIRECTORY</p><h1>Choose a person</h1><p className="muted">Select a person to manage their PC and RIS records.</p></div><div className="page-heading-actions"><button className="primary-button" onClick={() => setShowAdd(true)}><UserPlus size={17} /> Add people</button></div></div>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
@@ -402,21 +449,175 @@ function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, o
 }
 
 function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpenPurchaseOrderList, onLogout, onUserUpdated }) {
+  const [propertyTagSettings, setPropertyTagSettings] = useState(restorePropertyTagQrSettings);
+  const [showPropertyTagQr, setShowPropertyTagQr] = useState(false);
+  const [showPropertyTagSettings, setShowPropertyTagSettings] = useState(false);
+  const [propertyTagSettingsDraft, setPropertyTagSettingsDraft] = useState(propertyTagSettings);
+  const [propertyTagSettingsError, setPropertyTagSettingsError] = useState("");
+  const [systemOrder, setSystemOrder] = useState(restoreSystemDirectoryOrder);
+  const [showSystemOrderSettings, setShowSystemOrderSettings] = useState(false);
+  const [closingSystemOrderSettings, setClosingSystemOrderSettings] = useState(false);
+  const [draggedSystemId, setDraggedSystemId] = useState(null);
+  const [settingsIconAnimation, setSettingsIconAnimation] = useState(0);
+  const systemOrderCloseTimeout = useRef(null);
+  const systemOptions = [
+    { id: "pc-ris", name: "PC / RIS", description: "Personnel and records", icon: <Users size={22} />, onClick: onOpenPcRis },
+    { id: "iar", name: "IAR", description: "PR series tracking", icon: <ClipboardList size={22} />, onClick: onOpenIar },
+    { id: "po-report", name: "PO REPORT", description: "Purchase order submissions", icon: <FilePenLine size={22} />, onClick: onOpenPoReport },
+    { id: "purchase-order-list", name: "Purchase Order List", description: "Purchase order records", icon: <ShoppingCart size={22} />, onClick: onOpenPurchaseOrderList },
+    { id: "property-tag-qr", name: propertyTagSettings.name, description: "Property tag QR website", icon: <QrCode size={22} />, onClick: () => setShowPropertyTagQr(true) }
+  ];
+  const orderedSystemOptions = systemOrder.map((id) => systemOptions.find((option) => option.id === id)).filter(Boolean);
+  const directoryColumnCount = Math.max(1, Math.ceil(orderedSystemOptions.length / 5));
+  const directoryDesktopWidth = directoryColumnCount * 440 + (directoryColumnCount - 1) * 12;
+  const directoryMobileColumnCount = Math.max(1, Math.min(3, orderedSystemOptions.length));
+  const directoryMobileWidth = directoryMobileColumnCount * 135 + (directoryMobileColumnCount - 1) * 10;
+  const directoryLayoutStyle = {
+    gridTemplateColumns: `repeat(${directoryColumnCount}, minmax(0, 1fr))`,
+    "--system-directory-desktop-width": `${directoryDesktopWidth}px`,
+    "--system-directory-mobile-width": `${directoryMobileWidth}px`
+  };
+
+  useEffect(() => () => {
+    if (systemOrderCloseTimeout.current !== null) window.clearTimeout(systemOrderCloseTimeout.current);
+  }, []);
+
+  const openSystemOrderSettings = () => {
+    if (systemOrderCloseTimeout.current !== null) {
+      window.clearTimeout(systemOrderCloseTimeout.current);
+      systemOrderCloseTimeout.current = null;
+    }
+    setSettingsIconAnimation((current) => current + 1);
+    setClosingSystemOrderSettings(false);
+    setShowSystemOrderSettings(true);
+  };
+  const closeSystemOrderSettings = () => {
+    if (systemOrderCloseTimeout.current !== null) return;
+    setSettingsIconAnimation((current) => current + 1);
+    setClosingSystemOrderSettings(true);
+    systemOrderCloseTimeout.current = window.setTimeout(() => {
+      setShowSystemOrderSettings(false);
+      setClosingSystemOrderSettings(false);
+      systemOrderCloseTimeout.current = null;
+    }, 180);
+  };
+  const openPropertyTagSettings = () => {
+    setPropertyTagSettingsDraft(propertyTagSettings);
+    setPropertyTagSettingsError("");
+    setShowPropertyTagSettings(true);
+  };
+  const reorderSystem = (sourceId, targetId) => {
+    if (!sourceId || sourceId === targetId) return;
+    const sourceIndex = systemOrder.indexOf(sourceId);
+    const targetIndex = systemOrder.indexOf(targetId);
+    if (sourceIndex < 0 || targetIndex < 0) return;
+    const nextOrder = [...systemOrder];
+    nextOrder.splice(targetIndex, 0, nextOrder.splice(sourceIndex, 1)[0]);
+    setSystemOrder(nextOrder);
+    localStorage.setItem(SYSTEM_DIRECTORY_ORDER_KEY, JSON.stringify(nextOrder));
+  };
+  const startSystemDrag = (event, id) => {
+    setDraggedSystemId(id);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  };
+  const dropSystem = (event, targetId) => {
+    event.preventDefault();
+    reorderSystem(event.dataTransfer.getData("text/plain") || draggedSystemId, targetId);
+    setDraggedSystemId(null);
+  };
+  const savePropertyTagSettings = (event) => {
+    event.preventDefault();
+    const name = propertyTagSettingsDraft.name.trim();
+    const url = propertyTagSettingsDraft.url.trim();
+    if (!name) {
+      setPropertyTagSettingsError("Enter a name for the button.");
+      return;
+    }
+    if (!isHttpUrl(url)) {
+      setPropertyTagSettingsError("Enter a valid HTTP or HTTPS website link.");
+      return;
+    }
+    const updatedSettings = { name, url };
+    localStorage.setItem(PROPERTY_TAG_QR_SETTINGS_KEY, JSON.stringify(updatedSettings));
+    setPropertyTagSettings(updatedSettings);
+    setShowPropertyTagSettings(false);
+  };
+
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="system-menu-page">
       <div className="system-menu-content">
+        {!showPropertyTagQr && <div className="system-directory-toolbar" style={directoryLayoutStyle}>
+          <button type="button" className="system-directory-settings" onClick={openSystemOrderSettings} aria-label="Arrange directory buttons" title="Arrange directory buttons">
+            <Settings key={settingsIconAnimation} className="system-directory-settings-icon" size={25} aria-hidden="true" />
+          </button>
+        </div>}
         <p className="system-menu-brand">NIA PROPERTY HUB</p>
-        <h1>Choose a system</h1>
-        <p className="muted">Select an area to continue.</p>
-        <nav className="system-menu-options" aria-label="Property systems">
-          <button className="system-menu-button pc-ris" onClick={onOpenPcRis}><span className="system-menu-icon"><Users size={22} /></span><span className="system-menu-label"><strong>PC / RIS</strong><small>Personnel and records</small></span><ArrowRight size={19} /></button>
-          <button className="system-menu-button iar" onClick={onOpenIar}><span className="system-menu-icon"><ClipboardList size={22} /></span><span className="system-menu-label"><strong>IAR</strong><small>PR series tracking</small></span><ArrowRight size={19} /></button>
-          <button className="system-menu-button po-report" onClick={onOpenPoReport}><span className="system-menu-icon"><FilePenLine size={22} /></span><span className="system-menu-label"><strong>PO REPORT</strong><small>Purchase order submissions</small></span><ArrowRight size={19} /></button>
-          <button className="system-menu-button purchase-order-list" onClick={onOpenPurchaseOrderList}><span className="system-menu-icon"><ShoppingCart size={22} /></span><span className="system-menu-label"><strong>Purchase Order List</strong><small>Purchase order records</small></span><ArrowRight size={19} /></button>
-        </nav>
+        {showPropertyTagQr ? <>
+          <h1>Property Tag QR</h1>
+          <p className="muted">Open the Property Tag QR website or update its settings.</p>
+          <div className="system-menu-options property-tag-actions">
+            <a className="system-menu-button property-tag-proceed" href={propertyTagSettings.url} target="_blank" rel="noopener noreferrer">
+              <span className="system-menu-icon"><QrCode size={22} /></span>
+              <span className="system-menu-label"><strong>{propertyTagSettings.name}</strong><small>Open website in a new tab</small></span>
+              <ArrowRight size={19} />
+            </a>
+            <button className="system-menu-button property-tag-settings" onClick={openPropertyTagSettings}>
+              <span className="system-menu-icon"><Settings size={22} /></span>
+              <span className="system-menu-label"><strong>Settings</strong><small>Edit button name and website link</small></span>
+              <ArrowRight size={19} />
+            </button>
+            <button className="property-tag-back" onClick={() => setShowPropertyTagQr(false)}><ArrowLeft size={16} /> Back to systems</button>
+          </div>
+        </> : <>
+          <h1>Choose a system</h1>
+          <p className="muted">Select an area to continue.</p>
+          <nav className="system-menu-options system-directory-options" style={directoryLayoutStyle} aria-label="Property systems">
+            {orderedSystemOptions.map((option) => <button key={option.id} className={`system-menu-button ${option.id}`} onClick={option.onClick}>
+              <span className="system-menu-icon">{option.icon}</span>
+              <span className="system-menu-label"><strong>{option.name}</strong><small>{option.description}</small></span>
+              <ArrowRight size={19} />
+            </button>)}
+          </nav>
+        </>}
       </div>
     </main>
+    {showPropertyTagSettings && <Modal title="Property Tag QR settings" onClose={() => setShowPropertyTagSettings(false)}>
+      <form className="modal-form" onSubmit={savePropertyTagSettings}>
+        <Field label="Button name" value={propertyTagSettingsDraft.name} onChange={(name) => setPropertyTagSettingsDraft({ ...propertyTagSettingsDraft, name })} required maxLength={60} />
+        <Field label="Website link" type="url" value={propertyTagSettingsDraft.url} onChange={(url) => setPropertyTagSettingsDraft({ ...propertyTagSettingsDraft, url })} required />
+        {propertyTagSettingsError && <p className="form-error" role="alert">{propertyTagSettingsError}</p>}
+        <button className="primary-button wide" type="submit">Save settings <Check size={17} /></button>
+      </form>
+    </Modal>}
+    {showSystemOrderSettings && <Modal title="Arrange directory buttons" className={`system-order-modal${closingSystemOrderSettings ? " is-closing" : ""}`} onClose={closeSystemOrderSettings}>
+      <p className="system-order-help">Drag and drop the systems to choose their order in the directory.</p>
+      <ol className="system-order-list" aria-label="Directory button order">
+        {orderedSystemOptions.map((option) => <li
+          key={option.id}
+          className={`system-order-item${draggedSystemId === option.id ? " is-dragging" : ""}`}
+          draggable="true"
+          tabIndex={0}
+          aria-label={`${option.name}. Drag to arrange, or use the up and down arrow keys.`}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            const index = systemOrder.indexOf(option.id);
+            const target = systemOrder[index + (event.key === "ArrowUp" ? -1 : 1)];
+            if (target) reorderSystem(option.id, target);
+          }}
+          onDragStart={(event) => startSystemDrag(event, option.id)}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => dropSystem(event, option.id)}
+          onDragEnd={() => setDraggedSystemId(null)}
+        >
+          <GripVertical size={18} aria-hidden="true" />
+          <span>{option.name}</span>
+        </li>)}
+      </ol>
+      <button type="button" className="secondary-button system-order-close" onClick={closeSystemOrderSettings}>Close</button>
+    </Modal>}
   </div>;
 }
 
@@ -551,6 +752,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   const [showRemoveConfirmation, setShowRemoveConfirmation] = useState(false);
   const [removingSelected, setRemovingSelected] = useState(false);
   const [supplierLookup, setSupplierLookup] = useState(false);
+  const [savedSuppliers, setSavedSuppliers] = useState([]);
   const [searchText, setSearchText] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [filterField, setFilterField] = useState("all");
@@ -582,6 +784,28 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   const allImportRowsSelected = Boolean(importRows?.length) && selectedImportRows.size === importRows.length;
 
   useEffect(() => sessionStorage.setItem(PO_LIST_TAB_KEY, tab), [tab]);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onValue(ref(database, "purchaseOrderSuppliers"), (snapshot) => {
+      if (!active) return;
+      const suppliers = Object.values(snapshot.val() || {})
+        .filter((supplier) => supplier && typeof supplier.supplier === "string" && supplier.supplier.trim())
+        .map((supplier) => ({
+          supplier: supplier.supplier.trim(),
+          address: typeof supplier.address === "string" ? supplier.address : "",
+          tin: typeof supplier.tin === "string" ? supplier.tin : ""
+        }))
+        .sort((left, right) => left.supplier.localeCompare(right.supplier, undefined, { sensitivity: "base" }));
+      setSavedSuppliers(suppliers);
+    }, () => {
+      if (active) setNotice({ type: "error", text: "Unable to load saved supplier suggestions. Check your Firebase permissions." });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [setNotice]);
 
   useEffect(() => {
     if (tab !== "database") {
@@ -639,6 +863,15 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   }, [tab, page, pageCursor, searchResults]);
 
   const updateForm = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+  const updateSupplier = (value) => {
+    const matchingSupplier = savedSuppliers.find((supplier) => supplier.supplier.toLowerCase() === value.trim().toLowerCase());
+    setForm((current) => ({
+      ...current,
+      supplier: value,
+      address: matchingSupplier?.address || "",
+      tin: matchingSupplier?.tin || ""
+    }));
+  };
 
   const searchPurchaseOrders = async (event) => {
     event.preventDefault();
@@ -976,10 +1209,11 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
             <Field label="PR NO." value={form.prNo} onChange={(value) => updateForm("prNo", value)} />
             <Field label="DATE PR" type="date" value={form.datePr} onChange={(value) => updateForm("datePr", value)} />
             <Field label="Amount" type="number" min="0" step="0.01" value={form.amount} onChange={(value) => updateForm("amount", value)} />
-            <Field label="SUPPLIER" value={form.supplier} onChange={(value) => setForm((current) => ({ ...current, supplier: value, address: "", tin: "" }))} onBlur={lookupSupplier} />
+            <Field label="SUPPLIER" value={form.supplier} onChange={updateSupplier} onBlur={lookupSupplier} list="purchase-order-supplier-options" autoComplete="off" />
             <Field label="ADDRESS" value={form.address} onChange={(value) => updateForm("address", value)} />
             <Field label="TIN" value={form.tin} onChange={(value) => updateForm("tin", value)} />
           </div>
+          <datalist id="purchase-order-supplier-options">{savedSuppliers.map((supplier) => <option key={makeSupplierDatabaseKey(supplier.supplier)} value={supplier.supplier} />)}</datalist>
           {supplierLookup && <p className="muted small po-supplier-lookup">Looking up saved supplier details...</p>}
           <button className="primary-button wide po-list-save" disabled={saving}>{saving ? "Saving..." : "Save purchase order"} <Check size={17} /></button>
         </form>
@@ -1171,9 +1405,19 @@ function IarWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, se
       <nav className="tabs" aria-label="IAR sections"><button className={tab === "fillup" ? "active" : ""} onClick={() => { setTab("fillup"); setEditMode(false); setSelected([]); }}><FilePenLine size={17} /> Fill up</button><button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button></nav>
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
       {tab === "fillup" ? <section className="form-layout single-column"><div className="form-card glass-card">
-        <section className="latest-entry-preview" aria-label="Latest IAR entry"><div><p className="eyebrow">LATEST IAR ENTRY</p>{latestRecord ? <IdentifierPreview mode="IAR" series={latestRecord.series} prNumber={latestRecord.prNumber} /> : <strong>No IAR entries yet</strong>}</div>{latestRecord && Number.isFinite(Number(latestRecord.createdAt)) && <time dateTime={new Date(Number(latestRecord.createdAt)).toISOString()}>{new Date(Number(latestRecord.createdAt)).toLocaleString()}</time>}</section>
+        <section className="latest-entry-preview iar-latest-entry-preview" aria-label="Latest IAR entry"><p className="eyebrow">LATEST IAR ENTRY</p>{latestRecord ? <IdentifierPreview mode="IAR" series={latestRecord.series} prNumber={latestRecord.prNumber} /> : <strong>No IAR entries yet</strong>}</section>
         <div className="section-title"><div className="icon-tile iar"><ClipboardList size={20} /></div><div><h2>New IAR entry</h2></div><GuideButton mode="IAR" onClick={() => setShowGuide(true)} /></div>
-        <form onSubmit={save}><Field label="PR number" type="number" min="1" step="1" required value={prNumber} onChange={setPrNumber} placeholder="e.g. 1234" autoFocus /><div className="preview"><span>Identifier preview</span><IdentifierPreview mode="IAR" series={nextSeries} prNumber={prNumber || "PR"} /></div><button className={`primary-button wide save-button iar-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button></form>
+        <form className="iar-entry-form" onSubmit={save}>
+          <label className="iar-pr-field">
+            <span>PR number</span>
+            <div className="iar-pr-number-row">
+              <output className="iar-next-series" aria-label={`Next series number ${nextSeries}`}>{nextSeries}</output>
+              <span className="iar-number-separator" aria-hidden="true">-</span>
+              <input className="iar-pr-input" type="text" inputMode="numeric" pattern="[0-9]*" minLength="1" required value={prNumber} onChange={(event) => setPrNumber(event.target.value)} placeholder="PR number" autoFocus />
+            </div>
+          </label>
+          <button className={`primary-button wide save-button iar-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : "Save"} <Check size={17} /></button>
+        </form>
       </div>{showGuide && <QuickGuide mode="IAR" onClose={() => setShowGuide(false)} />}</section> : <section className="database-card iar-database-card">
         <div className="database-toolbar"><div><h2>IAR</h2><span className="sort-hint">Series and PR numbers, newest first</span></div><form className="database-search" onSubmit={(event) => { event.preventDefault(); setSearchQuery(search); }}><div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search IAR entries..." aria-label="Search IAR entries" /></div><button className="secondary-button" type="submit"><Search size={16} /> Search</button></form><div className="toolbar-actions iar-database-actions"><span className="muted small">{records.length} entries</span><button className="secondary-button" disabled={!records.length} onClick={exportIar}><Download size={16} /> Export</button>{editMode ? <><label className="iar-select-all"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> Select all</label><button className="danger-button" disabled={!selected.length} onClick={deleteSelected}><Trash2 size={16} /> Remove {selected.length ? `(${selected.length})` : ""}</button><button className="secondary-button" onClick={() => { setEditMode(false); setSelected([]); }}>Done</button></> : <button className="secondary-button" disabled={!records.length} onClick={() => setEditMode(true)}><FilePenLine size={16} /> Edit</button>}</div></div>
         <div className="iar-record-list">{filteredRecords.map((record) => <article className="iar-record" key={record.id}>{editMode && <label className="iar-record-select"><input type="checkbox" checked={selected.includes(record.id)} onChange={() => toggleSelected(record.id)} aria-label={`Select IAR series ${record.series}, PR ${record.prNumber}`} /></label>}<div className="iar-record-details"><p className="eyebrow">IAR</p><strong>{record.series}-{record.prNumber}</strong></div><div className="iar-record-actions">{Number.isFinite(Number(record.createdAt)) && <time dateTime={new Date(Number(record.createdAt)).toISOString()}>{new Date(Number(record.createdAt)).toLocaleString()}</time>}{editMode && <button className="secondary-button iar-edit-button" onClick={() => setEditing({ ...record, series: String(record.series), prNumber: String(record.prNumber) })}><FilePenLine size={15} /> Edit</button>}</div></article>)}{!filteredRecords.length && <EmptyState icon={<Database />} title={records.length ? "No matching IAR entries" : "No IAR entries yet"} text={records.length ? "Try another search." : "Saved IAR series and PR numbers will appear here."} />}</div>
@@ -1185,7 +1429,7 @@ function IarWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, se
 
 function IdentifierPreview({ mode, month, day, series, prNumber }) {
   if (mode === "IAR") {
-    return <strong className="identifier-preview"><span className="series-number">{series}</span><span>-{prNumber}</span></strong>;
+    return <strong className="identifier-preview"><span className="series-number">{series}</span><span className="identifier-separator">-</span><span className="pr-number">{prNumber}</span></strong>;
   }
   return <strong className="identifier-preview">{mode === "PC" ? "IAR: PC-" : "RIS: "}{month}-{day}-<span className="series-number">{series}</span></strong>;
 }
@@ -1274,6 +1518,15 @@ function Header({ currentUser, onLogout, onUserUpdated }) {
   const [passcodeError, setPasscodeError] = useState("");
   const [passcodeSaved, setPasscodeSaved] = useState(false);
   const [savingPasscode, setSavingPasscode] = useState(false);
+  const [selectedAvatarId, setSelectedAvatarId] = useState(currentUser.avatarId || "");
+  const [avatarError, setAvatarError] = useState("");
+  const [avatarSaved, setAvatarSaved] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [showAvatarChoices, setShowAvatarChoices] = useState(false);
+  const [editingFullName, setEditingFullName] = useState(false);
+  const [fullNameDraft, setFullNameDraft] = useState(currentUser.name || "");
+  const [fullNameError, setFullNameError] = useState("");
+  const [savingFullName, setSavingFullName] = useState(false);
 
   const closeProfile = () => {
     setProfileOpen(false);
@@ -1283,6 +1536,13 @@ function Header({ currentUser, onLogout, onUserUpdated }) {
     setConfirmPasscode("");
     setPasscodeError("");
     setPasscodeSaved(false);
+    setSelectedAvatarId(currentUser.avatarId || "");
+    setAvatarError("");
+    setAvatarSaved(false);
+    setShowAvatarChoices(false);
+    setEditingFullName(false);
+    setFullNameDraft(currentUser.name || "");
+    setFullNameError("");
   };
 
   const savePasscode = async (event) => {
@@ -1317,13 +1577,105 @@ function Header({ currentUser, onLogout, onUserUpdated }) {
     }
   };
 
+  const saveAvatar = async () => {
+    setAvatarError("");
+    setAvatarSaved(false);
+    if (!OFFICER_AVATARS.some((avatar) => avatar.id === selectedAvatarId)) {
+      setAvatarError("Choose an avatar before saving.");
+      return;
+    }
+    setSavingAvatar(true);
+    try {
+      await update(ref(database, `users/${currentUser.id}`), { avatarId: selectedAvatarId });
+      onUserUpdated({ ...currentUser, avatarId: selectedAvatarId });
+      setAvatarSaved(true);
+    } catch {
+      setAvatarError("Could not save your avatar. Check your Firebase permissions.");
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const toggleAvatarChoices = () => {
+    if (!showAvatarChoices) {
+      setSelectedAvatarId(currentUser.avatarId || "");
+      setAvatarError("");
+      setAvatarSaved(false);
+    }
+    setShowAvatarChoices((visible) => !visible);
+  };
+
+  const saveFullName = async (event) => {
+    event.preventDefault();
+    const name = fullNameDraft.trim();
+    setFullNameError("");
+    if (!name) {
+      setFullNameError("Enter your full name.");
+      return;
+    }
+    setSavingFullName(true);
+    try {
+      await update(ref(database, `users/${currentUser.id}`), { name });
+      onUserUpdated({ ...currentUser, name });
+      setEditingFullName(false);
+    } catch {
+      setFullNameError("Could not save your full name. Check your Firebase permissions.");
+    } finally {
+      setSavingFullName(false);
+    }
+  };
+
   return <>
-    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><button className="profile-trigger" type="button" onClick={() => setProfileOpen(true)} title="Open profile" aria-label="Open profile" aria-haspopup="dialog" aria-expanded={profileOpen}><span className="mini-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span></button></div></header>
+    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><span className="topbar-user-name" title={currentUser.name || currentUser.id}>{currentUser.name || currentUser.id}</span><button className="profile-trigger" type="button" onClick={() => setProfileOpen(true)} title="Open profile" aria-label="Open profile" aria-haspopup="dialog" aria-expanded={profileOpen}><span className={`mini-avatar${currentUser.avatarId ? " has-portrait" : ""}`}>{currentUser.avatarId ? <OfficerAvatar avatarId={currentUser.avatarId} /> : (currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span></button></div></header>
     {profileOpen && <Modal title="User profile" onClose={closeProfile} className="profile-modal">
       <div className="profile-details">
-        <div className="profile-heading"><span className="profile-avatar">{(currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span><div><strong>{currentUser.name || currentUser.id}</strong><span>@{currentUser.id}</span></div></div>
-        <dl className="profile-detail-list"><div><dt>Full name</dt><dd>{currentUser.name || currentUser.id}</dd></div><div><dt>Username</dt><dd>@{currentUser.id}</dd></div><div><dt>Role</dt><dd>{currentUser.role || "Personnel"}</dd></div></dl>
+        <div className="profile-heading">
+          <button className="profile-avatar-edit" type="button" onClick={toggleAvatarChoices} aria-label="Choose profile avatar" aria-expanded={showAvatarChoices} aria-controls="profile-avatar-choices">
+            <span className={`profile-avatar${currentUser.avatarId ? " has-portrait" : ""}`}>{currentUser.avatarId ? <OfficerAvatar avatarId={currentUser.avatarId} /> : (currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span>
+            <span className="profile-avatar-edit-icon"><Pencil size={15} aria-hidden="true" /></span>
+          </button>
+          <div className="profile-identity">
+            {editingFullName ? <form className="profile-name-editor" onSubmit={saveFullName}>
+              <Field label="Full name" value={fullNameDraft} onChange={(value) => { setFullNameDraft(value); setFullNameError(""); }} required maxLength={100} autoFocus />
+              <div className="profile-name-actions">
+                <button className="primary-button" type="submit" disabled={savingFullName} aria-label="Save full name">{savingFullName ? "Saving..." : <Check size={17} />}</button>
+                <button className="secondary-button" type="button" onClick={() => { setEditingFullName(false); setFullNameDraft(currentUser.name || ""); setFullNameError(""); }} aria-label="Cancel name editing"><X size={17} /></button>
+              </div>
+              {fullNameError && <p className="form-error" role="alert">{fullNameError}</p>}
+            </form> : <div className="profile-name-row">
+              <strong>{currentUser.name || currentUser.id}</strong>
+              <button className="profile-edit-name" type="button" onClick={() => { setFullNameDraft(currentUser.name || ""); setFullNameError(""); setEditingFullName(true); }} aria-label="Edit full name"><Pencil size={15} /></button>
+            </div>}
+            <span className="profile-username">@{currentUser.id}</span>
+          </div>
+        </div>
+        <dl className="profile-detail-list"><div><dt>Role</dt><dd>{currentUser.role || "Personnel"}</dd></div></dl>
       </div>
+      <section className="profile-avatar-settings" id="profile-avatar-choices" hidden={!showAvatarChoices}>
+        <div className="profile-avatar-settings-heading"><strong>Choose your avatar</strong></div>
+        {["Men", "Women"].map((gender) => <div className="profile-avatar-group" key={gender}>
+          <h3>{gender}</h3>
+          <div className="profile-avatar-choices" role="group" aria-label={`${gender} property officer avatars`}>
+            {OFFICER_AVATARS.filter((avatar) => avatar.gender === gender).map((avatar) => <button
+              key={avatar.id}
+              className={`profile-avatar-choice${selectedAvatarId === avatar.id ? " is-selected" : ""}`}
+              type="button"
+              aria-pressed={selectedAvatarId === avatar.id}
+              aria-label={`Choose ${gender === "Men" ? "male" : "female"} avatar: ${avatar.label}`}
+              onClick={() => { setSelectedAvatarId(avatar.id); setAvatarError(""); setAvatarSaved(false); }}
+            >
+              <span className="profile-avatar-choice-art"><OfficerAvatar avatarId={avatar.id} /></span>
+              <span className="profile-avatar-choice-label">{avatar.label}</span>
+              {selectedAvatarId === avatar.id && <Check size={15} aria-hidden="true" />}
+            </button>)}
+          </div>
+        </div>)}
+        {avatarError && <p className="form-error" role="alert">{avatarError}</p>}
+        {avatarSaved && <p className="profile-passcode-success" role="status">Avatar saved successfully.</p>}
+        <button className="primary-button wide profile-avatar-save" type="button" onClick={saveAvatar} disabled={savingAvatar || !selectedAvatarId || selectedAvatarId === currentUser.avatarId}>
+          {savingAvatar ? "Saving avatar..." : "Save avatar"}
+        </button>
+      </section>
       <section className={`profile-passcode${passcodeExpanded ? " is-expanded" : ""}`}>
         <button className="profile-passcode-toggle" type="button" aria-expanded={passcodeExpanded} onClick={() => { setPasscodeExpanded((expanded) => !expanded); setPasscodeError(""); setPasscodeSaved(false); }}><span><KeyRound size={17} /> Change passcode</span><ChevronDown size={18} /></button>
         {passcodeExpanded && <form className="modal-form profile-passcode-form" onSubmit={savePasscode}>
