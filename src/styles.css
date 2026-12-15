@@ -202,7 +202,7 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .login-shell .passcode-session{justify-content:center;flex-direction:column;gap:5px;margin:0 0 22px;padding:0;border:0;background:transparent;text-align:center}
 .login-shell .passcode-session>div{gap:2px}
 .login-shell .passcode-session .muted{color:#aabac9}
-.login-shell .passcode-session strong{font-size:15px;color:#f4f9ff}
+.login-shell .passcode-session strong{font-size:22px;color:#f4f9ff}
 .login-shell .text-button{color:#8fe5c4}
 .login-shell .label-row{justify-content:center;margin-top:22px}
 .login-shell .passcode-row{justify-content:center;gap:clamp(8px,2.4vw,14px)}
@@ -445,7 +445,7 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .login-shell .login-panel{position:relative;isolation:isolate;border:1px solid #a2edc185;border-radius:28px;background:linear-gradient(145deg,#0d4936e8,#06251ddd 68%,#0b382be8);box-shadow:0 2px 0 #effff7aa inset,0 -4px 0 #031b13 inset,0 7px 0 #08291f,0 22px 50px #0009,0 0 34px #58df9b32;backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%)}
 .login-shell .login-panel::before{content:"";position:absolute;z-index:0;inset:4px 8% auto;height:90px;border-radius:50%;background:linear-gradient(90deg,transparent,#9cf6c53a 35%,#ffffff66 50%,#9cf6c53a 65%,transparent);filter:blur(12px);pointer-events:none}
 .login-shell .login-panel>*{position:relative;z-index:1}
-.login-shell .brand-mark{filter:drop-shadow(0 7px 14px #4de59b60)}
+.login-shell .brand-mark{width:88px;height:88px;margin:0 auto 24px;padding:6px;background:transparent;border:2px solid #83e5ad;border-radius:50%;box-shadow:0 2px 0 #e1fff0c7 inset,0 -3px 0 #07543b inset,0 4px 0 #04291f,0 10px 20px #0006,0 0 16px #59e7a267;object-fit:contain;opacity:1;mix-blend-mode:normal;filter:drop-shadow(0 0 16px #59e7a267)}
 .login-shell .login-panel h1{text-shadow:0 2px 16px #71e9ad30}
 .login-shell .login-form input:not(.passcode-row input){border:1px solid #a9dbc0;border-radius:12px;background:linear-gradient(180deg,#fff,#eff7f3);box-shadow:0 4px 0 #04291e,inset 0 1px 0 #fff}
 .login-shell .login-form input:not(.passcode-row input):focus{border-color:#7ee4a7;box-shadow:0 0 0 4px #5ee39729,0 5px 0 #04291e,inset 0 1px 0 #fff}
