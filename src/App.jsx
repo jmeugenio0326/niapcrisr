@@ -2037,6 +2037,7 @@ function RecordsDatabase({ person, mode, setNotice }) {
 
 function Header({ currentUser, onLogout, onUserUpdated }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [showSignOutConfirmation, setShowSignOutConfirmation] = useState(false);
   const [passcodeExpanded, setPasscodeExpanded] = useState(false);
   const [currentPasscode, setCurrentPasscode] = useState("");
   const [newPasscode, setNewPasscode] = useState("");
@@ -2069,6 +2070,14 @@ function Header({ currentUser, onLogout, onUserUpdated }) {
     setEditingFullName(false);
     setFullNameDraft(currentUser.name || "");
     setFullNameError("");
+  };
+  const requestSignOut = () => {
+    if (profileOpen) closeProfile();
+    setShowSignOutConfirmation(true);
+  };
+  const confirmSignOut = () => {
+    setShowSignOutConfirmation(false);
+    onLogout();
   };
 
   const savePasscode = async (event) => {
@@ -2152,7 +2161,7 @@ function Header({ currentUser, onLogout, onUserUpdated }) {
   };
 
   return <>
-    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><span className="topbar-user-name" title={currentUser.name || currentUser.id}>{currentUser.name || currentUser.id}</span><button className="profile-trigger" type="button" onClick={() => setProfileOpen(true)} title="Open profile" aria-label="Open profile" aria-haspopup="dialog" aria-expanded={profileOpen}><span className={`mini-avatar${currentUser.avatarId ? " has-portrait" : ""}`}>{currentUser.avatarId ? <OfficerAvatar avatarId={currentUser.avatarId} /> : (currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span></button></div></header>
+    <header className="topbar"><button className="brand" onClick={() => window.location.reload()}><img className="brand-icon" src={`${import.meta.env.BASE_URL}NIA-LOGO.png`} alt="" /><span>NIA <b>Property HUB</b></span></button><div className="user-menu"><span className="topbar-user-name" title={currentUser.name || currentUser.id}>{currentUser.name || currentUser.id}</span><button className="profile-trigger" type="button" onClick={() => setProfileOpen(true)} title="Open profile" aria-label="Open profile" aria-haspopup="dialog" aria-expanded={profileOpen}><span className={`mini-avatar${currentUser.avatarId ? " has-portrait" : ""}`}>{currentUser.avatarId ? <OfficerAvatar avatarId={currentUser.avatarId} /> : (currentUser.name || currentUser.id).slice(0, 1).toUpperCase()}</span></button><button className="icon-button topbar-signout" type="button" onClick={requestSignOut} title="Sign out" aria-label="Sign out"><LogOut size={19} /></button></div></header>
     {profileOpen && <Modal title="User profile" onClose={closeProfile} className="profile-modal">
       <div className="profile-details">
         <div className="profile-heading">
@@ -2213,7 +2222,11 @@ function Header({ currentUser, onLogout, onUserUpdated }) {
           <button className="primary-button wide" disabled={savingPasscode}>{savingPasscode ? "Saving..." : "Save new passcode"}</button>
         </form>}
       </section>
-      <button className="danger-button profile-signout" type="button" onClick={onLogout}><LogOut size={17} /> Sign out</button>
+      <button className="danger-button profile-signout" type="button" onClick={requestSignOut}><LogOut size={17} /> Sign out</button>
+    </Modal>}
+    {showSignOutConfirmation && <Modal title="Sign out?" onClose={() => setShowSignOutConfirmation(false)} className="signout-confirm-modal">
+      <p>Are you sure you want to sign out?</p>
+      <div className="signout-confirm-actions"><button className="secondary-button" type="button" onClick={() => setShowSignOutConfirmation(false)}>Cancel</button><button className="danger-button" type="button" onClick={confirmSignOut}><LogOut size={17} /> Sign out</button></div>
     </Modal>}
   </>;
 }
