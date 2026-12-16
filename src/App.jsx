@@ -16,6 +16,7 @@ import {
   LogOut,
   Plus,
   Pencil,
+  Printer,
   QrCode,
   Search,
   Settings,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import { endBefore, get, limitToLast, onValue, orderByKey, push, query, ref, remove, set, update } from "firebase/database";
 import { database } from "./firebase";
+import propertyHubMain from "./assets/property-hub-main.png";
 import { formatRecordId, matchesSearchQuery, validateRecordFields } from "./utils/recordUtils";
 import { applyPasscodeInput, previousPasscodeIndex } from "./utils/passcodeUtils";
 import { getRememberedUsername, rememberUsername } from "./utils/sessionUtils";
@@ -50,6 +52,29 @@ import {
   sortPurchaseOrdersBySeries,
   validatePurchaseOrder
 } from "./utils/purchaseOrderUtils";
+import {
+  buildRpcppeSummaryRows,
+  buildRpcppeWorkbookSheets,
+  getRpcppeCategoriesForFund,
+  formatRpcppeReportDate,
+  getRpcppePeriodLabel,
+  matchesRpcppeRecord,
+  normalizeRpcppeRecord,
+  RPCPPE_ACCOUNTS,
+  RPCPPE_ARTICLES,
+  RPCPPE_CATEGORIES_STORAGE_KEY,
+  RPCPPE_FUNDS,
+  RPCPPE_PAGE_BREAK_PREVIEW_FEATURE,
+  RPCPPE_PROCESS_KEY,
+  RPCPPE_UNIT_MEASURES,
+  restoreRpcppeCustomCategories,
+  validateRpcppeRecord
+} from "./utils/rpcppeUtils";
+import {
+  buildRpcppePrintHtml,
+  RPCPPE_PRINT_SETTINGS_KEY,
+  restoreRpcppePrintSettings
+} from "./utils/rpcppePrintUtils";
 import developerCredit from "./assets/developer-credit.jpg";
 import developerAvatar from "./assets/developer-avatar.png";
 import { OfficerAvatar, OFFICER_AVATARS } from "./components/OfficerAvatar";
@@ -65,10 +90,11 @@ const PC_RIS_TAB_KEY = "pcrsir-pc-ris-tab";
 const IAR_TAB_KEY = "pcrsir-iar-tab";
 const PO_REPORT_TAB_KEY = "pcrsir-po-report-tab";
 const PO_LIST_TAB_KEY = "pcrsir-po-list-tab";
+const RPCPPE_TAB_KEY = "pcrsir-rpcppe-tab";
 const PROPERTY_TAG_QR_SETTINGS_KEY = "property-tag-qr-settings";
 const DEFAULT_PROPERTY_TAG_QR_SETTINGS = { name: "Property Tag QR", url: "https://proptagqr.lovable.app/" };
 const SYSTEM_DIRECTORY_ORDER_KEY = "system-directory-order";
-const DEFAULT_SYSTEM_DIRECTORY_ORDER = ["pc-ris", "iar", "po-report", "purchase-order-list", "property-tag-qr"];
+const DEFAULT_SYSTEM_DIRECTORY_ORDER = ["pc-ris", "iar", "po-report", "purchase-order-list", "property-tag-qr", "rpcppe"];
 
 function restoreSystemDirectoryOrder() {
   const serializedOrder = localStorage.getItem(SYSTEM_DIRECTORY_ORDER_KEY);
@@ -148,6 +174,7 @@ function restoreView() {
       showIar: Boolean(view.showIar),
       showPoReport: Boolean(view.showPoReport),
       showPurchaseOrderList: Boolean(view.showPurchaseOrderList),
+      showRpcppe: Boolean(view.showRpcppe),
       selectedPerson: view.selectedPerson && typeof view.selectedPerson.id === "string" ? view.selectedPerson : null,
       mode: view.mode === "PC" || view.mode === "RIS" ? view.mode : null
     };
@@ -168,6 +195,7 @@ function App() {
   const [showIar, setShowIar] = useState(Boolean(initialView.showIar));
   const [showPoReport, setShowPoReport] = useState(Boolean(initialView.showPoReport));
   const [showPurchaseOrderList, setShowPurchaseOrderList] = useState(Boolean(initialView.showPurchaseOrderList));
+  const [showRpcppe, setShowRpcppe] = useState(Boolean(initialView.showRpcppe));
   const [showHubPopup, setShowHubPopup] = useState(!initialSession.user);
   const [people, setPeople] = useState([]);
   const [notice, setNotice] = useState(null);
@@ -179,6 +207,7 @@ function App() {
     sessionStorage.removeItem(IAR_TAB_KEY);
     sessionStorage.removeItem(PO_REPORT_TAB_KEY);
     sessionStorage.removeItem(PO_LIST_TAB_KEY);
+    sessionStorage.removeItem(RPCPPE_TAB_KEY);
     setLockedUser(null);
     setUser(null);
     setShowHubPopup(true);
@@ -188,6 +217,7 @@ function App() {
     setShowIar(false);
     setShowPoReport(false);
     setShowPurchaseOrderList(false);
+    setShowRpcppe(false);
   }, []);
   const updateUser = useCallback((updatedUser) => {
     sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(updatedUser));
@@ -215,8 +245,8 @@ function App() {
       sessionStorage.removeItem(SESSION_VIEW_KEY);
       return;
     }
-    sessionStorage.setItem(SESSION_VIEW_KEY, JSON.stringify({ showDirectory, showIar, showPoReport, showPurchaseOrderList, selectedPerson, mode }));
-  }, [user, lockedUser, showDirectory, showIar, showPoReport, showPurchaseOrderList, selectedPerson, mode]);
+    sessionStorage.setItem(SESSION_VIEW_KEY, JSON.stringify({ showDirectory, showIar, showPoReport, showPurchaseOrderList, showRpcppe, selectedPerson, mode }));
+  }, [user, lockedUser, showDirectory, showIar, showPoReport, showPurchaseOrderList, showRpcppe, selectedPerson, mode]);
 
   useEffect(() => {
     if (!appLoading) return undefined;
@@ -298,6 +328,9 @@ function App() {
   if (showPoReport) {
     return withHubPopup(<PoReportWorkspace currentUser={user} onBack={() => setShowPoReport(false)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
+  if (showRpcppe) {
+    return withHubPopup(<RpcppeWorkspace currentUser={user} onBack={() => setShowRpcppe(false)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
+  }
   if (showPurchaseOrderList) {
     return withHubPopup(<PurchaseOrderListWorkspace currentUser={user} onBack={() => setShowPurchaseOrderList(false)} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
@@ -310,7 +343,7 @@ function App() {
   if (showDirectory) {
     return withHubPopup(<Directory people={people} currentUser={user} onSelect={(person) => setSelectedPerson(person)} onBackToSystems={() => { setSelectedPerson(null); setMode(null); setShowDirectory(false); }} onLogout={logout} onUserUpdated={updateUser} notice={notice} setNotice={setNotice} />);
   }
-  return withHubPopup(<SystemMenu currentUser={user} onOpenPcRis={() => setShowDirectory(true)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onOpenPurchaseOrderList={() => setShowPurchaseOrderList(true)} onLogout={logout} onUserUpdated={updateUser} />);
+  return withHubPopup(<SystemMenu currentUser={user} onOpenPcRis={() => setShowDirectory(true)} onOpenIar={() => setShowIar(true)} onOpenPoReport={() => setShowPoReport(true)} onOpenPurchaseOrderList={() => setShowPurchaseOrderList(true)} onOpenRpcppe={() => setShowRpcppe(true)} onLogout={logout} onUserUpdated={updateUser} />);
 }
 
 function LoadingScreen({ message }) {
@@ -448,7 +481,7 @@ function Directory({ people, currentUser, onSelect, onBackToSystems, onLogout, o
   </div>;
 }
 
-function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpenPurchaseOrderList, onLogout, onUserUpdated }) {
+function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpenPurchaseOrderList, onOpenRpcppe, onLogout, onUserUpdated }) {
   const [propertyTagSettings, setPropertyTagSettings] = useState(restorePropertyTagQrSettings);
   const [showPropertyTagQr, setShowPropertyTagQr] = useState(false);
   const [showPropertyTagSettings, setShowPropertyTagSettings] = useState(false);
@@ -465,17 +498,13 @@ function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpe
     { id: "iar", name: "IAR", description: "PR series tracking", icon: <ClipboardList size={22} />, onClick: onOpenIar },
     { id: "po-report", name: "PO REPORT", description: "Purchase order submissions", icon: <FilePenLine size={22} />, onClick: onOpenPoReport },
     { id: "purchase-order-list", name: "Purchase Order List", description: "Purchase order records", icon: <ShoppingCart size={22} />, onClick: onOpenPurchaseOrderList },
-    { id: "property-tag-qr", name: propertyTagSettings.name, description: "Property tag QR website", icon: <QrCode size={22} />, onClick: () => setShowPropertyTagQr(true) }
+    { id: "property-tag-qr", name: propertyTagSettings.name, description: "Property tag QR website", icon: <QrCode size={22} />, onClick: () => setShowPropertyTagQr(true) },
+    { id: "rpcppe", name: "RPCPPE", description: "Physical inventory and summary", icon: <FileSpreadsheet size={22} />, onClick: onOpenRpcppe }
   ];
   const orderedSystemOptions = systemOrder.map((id) => systemOptions.find((option) => option.id === id)).filter(Boolean);
   const directoryColumnCount = Math.max(1, Math.ceil(orderedSystemOptions.length / 5));
-  const directoryDesktopWidth = directoryColumnCount * 440 + (directoryColumnCount - 1) * 12;
-  const directoryMobileColumnCount = Math.max(1, Math.min(3, orderedSystemOptions.length));
-  const directoryMobileWidth = directoryMobileColumnCount * 135 + (directoryMobileColumnCount - 1) * 10;
   const directoryLayoutStyle = {
-    gridTemplateColumns: `repeat(${directoryColumnCount}, minmax(0, 1fr))`,
-    "--system-directory-desktop-width": `${directoryDesktopWidth}px`,
-    "--system-directory-mobile-width": `${directoryMobileWidth}px`
+    gridTemplateColumns: `repeat(${directoryColumnCount}, minmax(0, 1fr))`
   };
 
   useEffect(() => () => {
@@ -547,16 +576,21 @@ function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpe
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="system-menu-page">
+      {!showPropertyTagQr && <div className="system-directory-toolbar">
+        <button type="button" className="system-directory-settings" onClick={openSystemOrderSettings} aria-label="Arrange directory buttons" title="Arrange directory buttons">
+          <Settings key={settingsIconAnimation} className="system-directory-settings-icon" size={25} aria-hidden="true" />
+        </button>
+      </div>}
       <div className="system-menu-content">
-        {!showPropertyTagQr && <div className="system-directory-toolbar" style={directoryLayoutStyle}>
-          <button type="button" className="system-directory-settings" onClick={openSystemOrderSettings} aria-label="Arrange directory buttons" title="Arrange directory buttons">
-            <Settings key={settingsIconAnimation} className="system-directory-settings-icon" size={25} aria-hidden="true" />
-          </button>
-        </div>}
-        <p className="system-menu-brand">NIA PROPERTY HUB</p>
+        <div className="system-menu-heading">
+          <img className="system-menu-logo" src={propertyHubMain} alt="NIA Property HUB" />
+          <p className="system-menu-brand">NIA PROPERTY HUB</p>
+          {showPropertyTagQr && <>
+            <h1>Property Tag QR</h1>
+            <p className="muted">Open the Property Tag QR website or update its settings.</p>
+          </>}
+        </div>
         {showPropertyTagQr ? <>
-          <h1>Property Tag QR</h1>
-          <p className="muted">Open the Property Tag QR website or update its settings.</p>
           <div className="system-menu-options property-tag-actions">
             <a className="system-menu-button property-tag-proceed" href={propertyTagSettings.url} target="_blank" rel="noopener noreferrer">
               <span className="system-menu-icon"><QrCode size={22} /></span>
@@ -571,8 +605,6 @@ function SystemMenu({ currentUser, onOpenPcRis, onOpenIar, onOpenPoReport, onOpe
             <button className="property-tag-back" onClick={() => setShowPropertyTagQr(false)}><ArrowLeft size={16} /> Back to systems</button>
           </div>
         </> : <>
-          <h1>Choose a system</h1>
-          <p className="muted">Select an area to continue.</p>
           <nav className="system-menu-options system-directory-options" style={directoryLayoutStyle} aria-label="Property systems">
             {orderedSystemOptions.map((option) => <button key={option.id} className={`system-menu-button ${option.id}`} onClick={option.onClick}>
               <span className="system-menu-icon">{option.icon}</span>
@@ -731,6 +763,500 @@ function PoReportWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notic
     </main>
     {previewReport && <Modal title="PO report print preview" className="po-preview-modal" onClose={() => setPreviewReport(null)}><iframe ref={printFrame} className="po-preview-frame" srcDoc={previewHtml} title={`Print preview for PO report dated ${formatPoReportDate(previewReport.reportDate)}`} onLoad={() => setPreviewReady(true)} /><div className="po-preview-actions"><button className="secondary-button" onClick={() => setPreviewReport(null)}>Close preview</button><button className="primary-button po-report-button" disabled={!previewReady} onClick={printPreview}><Download size={16} /> Print / Save as PDF</button></div></Modal>}
   </div>;
+}
+
+function createRpcppeEntryForm() {
+  return {
+    article: "",
+    articleOther: "",
+    accountCode: "",
+    newAccountCode: "",
+    accountDescription: "",
+    printCategoryCustom: false,
+    description: "",
+    propertyNumber: "",
+    unitOfMeasure: "",
+    unitOfMeasureOther: "",
+    unitValue: "",
+    propertyCardQuantity: "",
+    physicalCountQuantity: "",
+    remarks: ""
+  };
+}
+
+function getRpcppeCategoryOptionValue(category) {
+  return category.newAccountCode || `custom:${category.description.trim().toLowerCase()}`;
+}
+
+function RpcppeWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, setNotice }) {
+  const [activeSection, setActiveSection] = useState(null);
+  const [tab, setTab] = useState(() => restoreTab(RPCPPE_TAB_KEY));
+  const [reportDate, setReportDate] = useState(getLocalDateInputValue());
+  const [recordsBySection, setRecordsBySection] = useState({});
+  const [loadingRecords, setLoadingRecords] = useState(true);
+  const [recordLoadFailed, setRecordLoadFailed] = useState(false);
+  const [form, setForm] = useState(createRpcppeEntryForm);
+  const [editingId, setEditingId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [filterField, setFilterField] = useState("all");
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [showRemoveConfirmation, setShowRemoveConfirmation] = useState(false);
+  const [showWorkbookPreview, setShowWorkbookPreview] = useState(false);
+  const [showPrintPreview, setShowPrintPreview] = useState(false);
+  const [printSettings, setPrintSettings] = useState(restoreRpcppePrintSettings);
+  const [customCategoriesByFund, setCustomCategoriesByFund] = useState(restoreRpcppeCustomCategories);
+  const [addingCustomCategory, setAddingCustomCategory] = useState(false);
+  const [newCustomCategoryName, setNewCustomCategoryName] = useState("");
+  const [printSettingsStatus, setPrintSettingsStatus] = useState("");
+  const printFrame = useRef(null);
+  const [previewSheet, setPreviewSheet] = useState("summary");
+  const [exporting, setExporting] = useState(false);
+  const summary = useMemo(() => buildRpcppeSummaryRows(recordsBySection), [recordsBySection]);
+  const sectionRecords = activeSection && activeSection !== "summary" ? recordsBySection[activeSection] || [] : [];
+  const activeFund = RPCPPE_FUNDS.find((fund) => fund.key === activeSection);
+  const isProcess = activeSection === RPCPPE_PROCESS_KEY;
+  const sectionLabel = activeFund ? activeFund.label : isProcess ? "PROCESS" : "";
+  const printCategoryChoices = activeFund
+    ? getRpcppeCategoriesForFund(activeFund.key, customCategoriesByFund, sectionRecords)
+    : [];
+  const selectedPrintCategory = printCategoryChoices.find((category) =>
+    (form.newAccountCode && category.newAccountCode === form.newAccountCode)
+    || category.description.trim().toLowerCase() === String(form.accountDescription || "").trim().toLowerCase()
+  );
+  const filteredRecords = useMemo(() => [...sectionRecords]
+    .sort((left, right) => Number(right.createdAt || 0) - Number(left.createdAt || 0))
+    .filter((record) => matchesRpcppeRecord(record, appliedSearch, filterField)), [sectionRecords, appliedSearch, filterField]);
+  const allVisibleSelected = filteredRecords.length > 0 && filteredRecords.every((record) => selectedIds.has(record.id));
+  const previewTabs = [
+    { key: "summary", label: getRpcppePeriodLabel(reportDate) },
+    ...RPCPPE_FUNDS.map((fund) => ({ key: fund.key, label: fund.label })),
+    { key: RPCPPE_PROCESS_KEY, label: "process" }
+  ];
+
+  useEffect(() => onValue(ref(database, "rpcppeRecords"), (snapshot) => {
+    const data = snapshot.val() || {};
+    const sectionKeys = [...RPCPPE_FUNDS.map((fund) => fund.key), RPCPPE_PROCESS_KEY];
+    const nextRecords = Object.fromEntries(sectionKeys.map((key) => {
+      const sectionData = data[key] && typeof data[key] === "object" ? data[key] : {};
+      return [key, Object.entries(sectionData).map(([id, record]) => ({ id, ...record }))];
+    }));
+    setRecordsBySection(nextRecords);
+    setRecordLoadFailed(false);
+    setLoadingRecords(false);
+  }, () => {
+    setRecordLoadFailed(true);
+    setLoadingRecords(false);
+    setNotice({ type: "error", text: "Unable to load RPCPPE records. Check your Firebase Realtime Database rules." });
+  }), [setNotice]);
+  useEffect(() => sessionStorage.setItem(RPCPPE_TAB_KEY, tab), [tab]);
+
+  const goToSection = (sectionKey) => {
+    setActiveSection(sectionKey);
+    setTab("fillup");
+    setForm(createRpcppeEntryForm());
+    setEditingId("");
+    setAddingCustomCategory(false);
+    setNewCustomCategoryName("");
+    setSearchText("");
+    setAppliedSearch("");
+    setSelectedIds(new Set());
+    setFilterField("all");
+  };
+  const returnToDirectory = () => {
+    setActiveSection(null);
+    setSelectedIds(new Set());
+    setEditingId("");
+  };
+  const setFormField = (field, value) => setForm((current) => ({ ...current, [field]: value }));
+  const setAccountCategory = (category) => setForm((current) => ({
+    ...current,
+    accountCode: category.accountCode || "",
+    newAccountCode: category.newAccountCode || "",
+    accountDescription: category.description,
+    printCategoryCustom: Boolean(category.custom)
+  }));
+  const addCustomCategoryChoice = () => {
+    const description = newCustomCategoryName.trim();
+    if (!activeFund || !description) {
+      setNotice({ type: "error", text: "Enter a category name before adding it." });
+      return;
+    }
+    const normalizedName = description.toLowerCase();
+    const existing = printCategoryChoices.find((category) =>
+      category.description.trim().toLowerCase() === normalizedName
+    );
+    if (existing) {
+      setAccountCategory(existing);
+      setAddingCustomCategory(false);
+      setNewCustomCategoryName("");
+      return;
+    }
+    const account = RPCPPE_ACCOUNTS.find((item) =>
+      item.description.trim().toLowerCase() === normalizedName
+    );
+    const category = {
+      accountCode: account?.accountCode || "",
+      newAccountCode: account?.newAccountCode || "",
+      description: account?.description || description,
+      custom: true
+    };
+    const nextCategories = {
+      ...customCategoriesByFund,
+      [activeFund.key]: [...(customCategoriesByFund[activeFund.key] || []), category]
+    };
+    try {
+      localStorage.setItem(RPCPPE_CATEGORIES_STORAGE_KEY, JSON.stringify(nextCategories));
+      setCustomCategoriesByFund(nextCategories);
+      setAccountCategory(category);
+      setAddingCustomCategory(false);
+      setNewCustomCategoryName("");
+      setNotice({ type: "success", text: `${category.description} was added to ${activeFund.label} category choices.` });
+    } catch {
+      setNotice({ type: "error", text: "Could not save this category choice in the browser." });
+    }
+  };
+  const formRecord = {
+    ...form,
+    article: form.article === "Other" ? form.articleOther : form.article,
+    unitOfMeasure: form.unitOfMeasure === "Other" ? form.unitOfMeasureOther : form.unitOfMeasure
+  };
+  const previewRecord = activeSection && activeSection !== "summary"
+    ? normalizeRpcppeRecord(formRecord, activeSection)
+    : null;
+
+  const saveEntry = async (event) => {
+    event.preventDefault();
+    const error = validateRpcppeRecord(formRecord, activeSection);
+    if (error) {
+      setNotice({ type: "error", text: error });
+      return;
+    }
+
+    setSaving(true);
+    const record = normalizeRpcppeRecord(formRecord, activeSection);
+    try {
+      if (editingId) {
+        await update(ref(database, `rpcppeRecords/${activeSection}/${editingId}`), { ...record, updatedAt: Date.now() });
+        setNotice({ type: "success", text: `${sectionLabel} entry updated.` });
+      } else {
+        await push(ref(database, `rpcppeRecords/${activeSection}`), { ...record, createdAt: Date.now() });
+        setNotice({ type: "success", text: `${sectionLabel} entry saved.` });
+      }
+      setForm(createRpcppeEntryForm());
+      setEditingId("");
+    } catch {
+      setNotice({ type: "error", text: `Could not save the ${sectionLabel} entry. Check your Firebase permissions.` });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const editEntry = (record) => {
+    const normalizeAccountDescription = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+    const selectedAccount = RPCPPE_ACCOUNTS.find((account) =>
+      account.newAccountCode === record.newAccountCode
+      || normalizeAccountDescription(account.description) === normalizeAccountDescription(record.accountDescription)
+    );
+    const articleIsListed = RPCPPE_ARTICLES.includes(record.article);
+    const unitIsListed = RPCPPE_UNIT_MEASURES.includes(record.unitOfMeasure);
+    setForm({
+      ...createRpcppeEntryForm(),
+      ...record,
+      accountCode: selectedAccount?.accountCode ?? record.accountCode,
+      newAccountCode: selectedAccount?.newAccountCode ?? record.newAccountCode,
+      accountDescription: selectedAccount?.description ?? record.accountDescription,
+      article: articleIsListed ? record.article : "Other",
+      articleOther: articleIsListed ? "" : record.article,
+      unitOfMeasure: unitIsListed ? record.unitOfMeasure : "Other",
+      unitOfMeasureOther: unitIsListed ? "" : record.unitOfMeasure,
+      unitValue: String(record.unitValue ?? ""),
+      propertyCardQuantity: String(record.propertyCardQuantity ?? ""),
+      physicalCountQuantity: String(record.physicalCountQuantity ?? "")
+    });
+    setEditingId(record.id);
+    setTab("fillup");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const toggleSelected = (id) => setSelectedIds((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  const toggleAllVisible = () => setSelectedIds((current) => {
+    const next = new Set(current);
+    if (allVisibleSelected) filteredRecords.forEach((record) => next.delete(record.id));
+    else filteredRecords.forEach((record) => next.add(record.id));
+    return next;
+  });
+  const removeSelected = async () => {
+    const ids = [...selectedIds];
+    if (!activeSection || !ids.length) return;
+    try {
+      await Promise.all(ids.map((id) => remove(ref(database, `rpcppeRecords/${activeSection}/${id}`))));
+      setSelectedIds(new Set());
+      setShowRemoveConfirmation(false);
+      setNotice({ type: "success", text: `Removed ${ids.length} ${sectionLabel} entr${ids.length === 1 ? "y" : "ies"}.` });
+    } catch {
+      setNotice({ type: "error", text: `Could not remove the selected ${sectionLabel} entries. Check your Firebase permissions.` });
+    }
+  };
+
+  const previewWorkbook = () => {
+    setPreviewSheet("summary");
+    setShowWorkbookPreview(true);
+  };
+  const exportWorkbook = async () => {
+    setExporting(true);
+    try {
+      const { default: writeXlsxFile } = await import("write-excel-file/browser");
+      const sheets = buildRpcppeWorkbookSheets(recordsBySection, reportDate, {
+        includePrintReports: true,
+        printSettings,
+        customCategoriesByFund
+      });
+      await writeXlsxFile(sheets, { features: [RPCPPE_PAGE_BREAK_PREVIEW_FEATURE] }).toFile(`RPCPPE-${reportDate}.xlsx`);
+      setNotice({ type: "success", text: "RPCPPE workbook exported with summary, fund data, and print-ready report sheets for every fund." });
+    } catch (error) {
+      setNotice({
+        type: "error",
+        text: error instanceof Error ? `Could not export the RPCPPE workbook: ${error.message}` : "Could not export the RPCPPE workbook."
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+  const updatePrintSignatory = (listName, index, field, value) => {
+    setPrintSettingsStatus("");
+    setPrintSettings((current) => ({
+      ...current,
+      [listName]: current[listName].map((signatory, signatoryIndex) =>
+        signatoryIndex === index ? { ...signatory, [field]: value } : signatory
+      )
+    }));
+  };
+  const savePrintSettings = () => {
+    try {
+      localStorage.setItem(RPCPPE_PRINT_SETTINGS_KEY, JSON.stringify(printSettings));
+      setPrintSettingsStatus("Print names saved as defaults on this device.");
+      setNotice({ type: "success", text: "RPCPPE print names saved as defaults." });
+    } catch {
+      setPrintSettingsStatus("Could not save print names in this browser.");
+      setNotice({ type: "error", text: "Could not save the RPCPPE print names in this browser." });
+    }
+  };
+  const updateAccountable = (field, value) => {
+    setPrintSettingsStatus("");
+    setPrintSettings((current) => ({
+      ...current,
+      accountable: { ...current.accountable, [field]: value }
+    }));
+  };
+  const printA4Report = () => {
+    const printWindow = printFrame.current?.contentWindow;
+    if (!printWindow) {
+      setNotice({ type: "error", text: "The RPCPPE A4 preview is not ready to print." });
+      return;
+    }
+    printWindow.focus();
+    printWindow.print();
+  };
+
+  const entryTable = (records, readOnly = false) => <RpcppeRecordTable
+    records={records}
+    isProcess={isProcess}
+    readOnly={readOnly}
+    selectedIds={selectedIds}
+    allSelected={allVisibleSelected}
+    onToggleAll={toggleAllVisible}
+    onToggle={toggleSelected}
+    onEdit={editEntry}
+  />;
+  const workspaceActions = <>
+    <label className="rpcppe-date-field"><span>As of date</span><input type="date" required value={reportDate} onChange={(event) => setReportDate(event.target.value || getLocalDateInputValue())} /></label>
+    <button className="secondary-button" disabled={loadingRecords || recordLoadFailed} onClick={previewWorkbook}>Preview workbook</button>
+    {activeSection !== RPCPPE_PROCESS_KEY && <button className="secondary-button" disabled={loadingRecords || recordLoadFailed} onClick={() => setShowPrintPreview(true)}><Printer size={16} /> Print A4</button>}
+    <button className="primary-button" disabled={loadingRecords || recordLoadFailed || exporting} onClick={exportWorkbook}><Download size={16} /> {loadingRecords ? "Loading..." : exporting ? "Exporting..." : "Export Excel"}</button>
+  </>;
+  const printFundKey = activeFund?.key || "501-cob";
+  const printRecords = activeFund
+    ? recordsBySection[activeFund.key] || []
+    : activeSection === null ? recordsBySection["501-cob"] || [] : [];
+  const printHtml = buildRpcppePrintHtml({
+    summary,
+    records: printRecords,
+    reportDate,
+    settings: printSettings,
+    fundKey: printFundKey,
+    customCategoriesByFund,
+    includeSummary: activeSection === null || activeSection === "summary",
+    includeFund: activeSection === null || Boolean(activeFund)
+  });
+  const renderSignatoryFields = (listName, title) => <fieldset className="rpcppe-print-signatory-group">
+    <legend>{title}</legend>
+    {printSettings[listName].map((signatory, index) => <div className="rpcppe-print-signatory" key={signatory.label}>
+      <strong>{signatory.label}</strong>
+      <label className="field"><span>Name</span><input value={signatory.name} onChange={(event) => updatePrintSignatory(listName, index, "name", event.target.value)} /></label>
+      <label className="field"><span>Position / title</span><input value={signatory.title} onChange={(event) => updatePrintSignatory(listName, index, "title", event.target.value)} /></label>
+    </div>)}
+  </fieldset>;
+
+  return <div className="app-shell">
+    <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
+    <main className="page-content workspace rpcppe-workspace">
+      <div className="workspace-heading rpcppe-workspace-heading">
+        <button className="back-button" onClick={activeSection ? returnToDirectory : onBack}><ArrowLeft size={16} /> {activeSection ? "RPCPPE directory" : "Directory"}</button>
+        <div className="system-title rpcppe-title"><span className="system-title-icon"><FileSpreadsheet size={28} /></span><span><strong>RPCPPE</strong><em>ANNUAL PROPERTY INVENTORY</em></span></div>
+      </div>
+      {activeSection !== null && <div className="rpcppe-workspace-actions">{workspaceActions}</div>}
+      {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+
+      {activeSection === null ? <section className="rpcppe-directory">
+        <div className="rpcppe-directory-heading">
+          <div className="rpcppe-page-intro"><h1>RPCPPE</h1><p className="muted">Choose a worksheet. Fund entries automatically update the summary totals.</p></div>
+          <div className="rpcppe-workspace-actions">{workspaceActions}</div>
+        </div>
+        <nav className="rpcppe-directory-grid" aria-label="RPCPPE worksheets">
+          <button className="rpcppe-directory-card rpcppe-summary-directory-card" onClick={() => goToSection("summary")}>
+            <span className="rpcppe-directory-icon"><FileSpreadsheet size={22} /></span><span><strong>Summary</strong><small>{getRpcppePeriodLabel(reportDate)}</small></span><ArrowRight size={19} />
+          </button>
+          {RPCPPE_FUNDS.map((fund) => <button className="rpcppe-directory-card" key={fund.key} onClick={() => goToSection(fund.key)}>
+            <span className="rpcppe-directory-icon"><ClipboardList size={22} /></span><span><strong>{fund.label}</strong><small>{recordsBySection[fund.key]?.length || 0} inventory entries</small></span><ArrowRight size={19} />
+          </button>)}
+          <button className="rpcppe-directory-card rpcppe-process-directory-card" onClick={() => goToSection(RPCPPE_PROCESS_KEY)}>
+            <span className="rpcppe-directory-icon"><FilePenLine size={22} /></span><span><strong>PROCESS</strong><small>{recordsBySection[RPCPPE_PROCESS_KEY]?.length || 0} notes</small></span><ArrowRight size={19} />
+          </button>
+        </nav>
+      </section> : activeSection === "summary" ? <section className="rpcppe-summary-card">
+        <div className="rpcppe-section-heading"><div><p className="eyebrow">SUMMARY WORKSHEET</p><h1>{getRpcppePeriodLabel(reportDate)}</h1><p className="muted">Fund totals are calculated from each saved item's unit value. PROCESS notes are excluded.</p></div><strong className="rpcppe-summary-total">{formatRpcppeCurrency(summary.total.grandTotal)}</strong></div>
+        <RpcppeSummaryTable summary={summary} />
+      </section> : <section className="rpcppe-sheet-workspace">
+        <div className="rpcppe-sheet-heading"><div><p className="eyebrow">{isProcess ? "NOTES WORKSHEET" : "FUND WORKSHEET"}</p><h1>{sectionLabel}</h1><p className="muted">{isProcess ? "Save process notes separately; they are not included in the summary totals." : `Inventory entries saved here are totaled in ${getRpcppePeriodLabel(reportDate)}.`}</p></div><span className="rpcppe-record-count">{sectionRecords.length} entries</span></div>
+        <nav className="tabs rpcppe-tabs" aria-label={`${sectionLabel} sections`}>
+          <button className={tab === "fillup" ? "active" : ""} onClick={() => setTab("fillup")}><FilePenLine size={17} /> Fill up</button>
+          <button className={tab === "database" ? "active" : ""} onClick={() => setTab("database")}><Database size={17} /> Database</button>
+        </nav>
+        {tab === "fillup" ? <section className="form-layout single-column">
+          <div className="form-card glass-card rpcppe-entry-card">
+            <div className="section-title"><div className="icon-tile rpcppe-icon-tile"><FileSpreadsheet size={20} /></div><div><h2>{editingId ? "Edit entry" : `New ${sectionLabel} entry`}</h2><p className="muted">Enter the asset details for the {sectionLabel} worksheet.</p></div></div>
+            <form onSubmit={saveEntry}>
+              <div className="rpcppe-form-grid">
+                <label className="field"><span>Article</span><select required value={form.article === "Other" ? "Other" : RPCPPE_ARTICLES.includes(form.article) ? form.article : ""} onChange={(event) => setFormField("article", event.target.value)}><option value="">Select an article</option>{RPCPPE_ARTICLES.map((article) => <option key={article} value={article}>{article}</option>)}</select></label>
+                {form.article === "Other" && <Field label="Custom article" required value={form.articleOther} onChange={(value) => setFormField("articleOther", value)} />}
+                {!isProcess && <label className="field"><span>Print page category</span><select value={addingCustomCategory ? "__add_custom__" : selectedPrintCategory ? getRpcppeCategoryOptionValue(selectedPrintCategory) : ""} onChange={(event) => {
+                  if (event.target.value === "__add_custom__") {
+                    setAddingCustomCategory(true);
+                    setNewCustomCategoryName("");
+                    return;
+                  }
+                  setAddingCustomCategory(false);
+                  const category = printCategoryChoices.find((item) => getRpcppeCategoryOptionValue(item) === event.target.value);
+                  if (category) setAccountCategory(category);
+                  else setForm((current) => ({ ...current, accountCode: "", newAccountCode: "", accountDescription: "", printCategoryCustom: false }));
+                }}><option value="">Select a category</option>{printCategoryChoices.map((category) => <option key={getRpcppeCategoryOptionValue(category)} value={getRpcppeCategoryOptionValue(category)}>{category.newAccountCode ? `${category.accountCode || "—"} · ${category.newAccountCode} · ` : ""}{category.description}</option>)}<option value="__add_custom__">Add a new category...</option></select></label>}
+                {!isProcess && addingCustomCategory && <div className="rpcppe-add-category">
+                  <Field label={`New ${sectionLabel} category name`} value={newCustomCategoryName} onChange={setNewCustomCategoryName} placeholder="Type a category name" />
+                  <button className="secondary-button" type="button" disabled={!newCustomCategoryName.trim()} onClick={addCustomCategoryChoice}><Plus size={16} /> Add category</button>
+                </div>}
+                {!isProcess && <Field label="Account code" value={form.accountCode} onChange={(value) => setFormField("accountCode", value)} placeholder="e.g. 221" />}
+                {!isProcess && <Field label="New account code (optional for custom categories)" value={form.newAccountCode} onChange={(value) => setFormField("newAccountCode", value)} placeholder="e.g. 1-06-05-020" />}
+                {!isProcess && <Field label="Print title / summary description" required value={form.accountDescription} onChange={(value) => setFormField("accountDescription", value)} placeholder="e.g. Office Equipment" />}
+                <Field label="Description" required value={form.description} onChange={(value) => setFormField("description", value)} placeholder="Asset description" />
+                <Field label="Property number" required value={form.propertyNumber} onChange={(value) => setFormField("propertyNumber", value)} />
+                <label className="field"><span>Unit of measure</span><select required value={form.unitOfMeasure === "Other" ? "Other" : RPCPPE_UNIT_MEASURES.includes(form.unitOfMeasure) ? form.unitOfMeasure : ""} onChange={(event) => setFormField("unitOfMeasure", event.target.value)}><option value="">Select a unit</option>{RPCPPE_UNIT_MEASURES.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></label>
+                {form.unitOfMeasure === "Other" && <Field label="Custom unit of measure" required value={form.unitOfMeasureOther} onChange={(value) => setFormField("unitOfMeasureOther", value)} />}
+                <Field label="Unit value" type="number" min="0" step="0.01" required value={form.unitValue} onChange={(value) => setFormField("unitValue", value)} />
+                {!isProcess && <>
+                  <Field label="Quantity per property card" type="number" min="0" step="any" value={form.propertyCardQuantity} onChange={(value) => setFormField("propertyCardQuantity", value)} />
+                  <Field label="Quantity per physical count" type="number" min="0" step="any" value={form.physicalCountQuantity} onChange={(value) => setFormField("physicalCountQuantity", value)} />
+                </>}
+                <label className="field rpcppe-remarks-field"><span>Remarks</span><textarea rows="3" value={form.remarks} onChange={(event) => setFormField("remarks", event.target.value)} /></label>
+              </div>
+              {previewRecord && <div className="rpcppe-entry-preview" aria-live="polite">
+                <div><p className="eyebrow">ENTRY PREVIEW</p><strong>{previewRecord.article || "Article"} · {previewRecord.description || "Description"}</strong><span>{previewRecord.propertyNumber || "Property number"} · {previewRecord.unitOfMeasure || "Unit"}</span></div>
+                <div><strong>{formatRpcppeCurrency(previewRecord.unitValue)}</strong>{!isProcess && <span>Summary code: {form.newAccountCode || "Not set"}{previewRecord.shortageOverageQuantity === "" ? "" : ` · Variance: ${previewRecord.shortageOverageQuantity}`}</span>}</div>
+              </div>}
+              <div className="rpcppe-form-actions"><button className={`primary-button ${saving ? "is-saving" : ""}`} disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : "Save entry"} <Check size={17} /></button>{editingId && <button className="secondary-button" type="button" onClick={() => { setEditingId(""); setForm(createRpcppeEntryForm()); }}>Cancel edit</button>}</div>
+            </form>
+          </div>
+        </section> : <section className="database-card rpcppe-database-card">
+          <div className="database-toolbar rpcppe-database-toolbar">
+            <div><h2>{sectionLabel} database</h2><span className="sort-hint">{filteredRecords.length} shown · {sectionRecords.length} total</span></div>
+            <form className="database-search rpcppe-database-search" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(searchText); setSelectedIds(new Set()); }}>
+              <label className="field rpcppe-filter-field"><span>Filter by</span><select value={filterField} onChange={(event) => setFilterField(event.target.value)}><option value="all">All fields</option><option value="article">Article</option>{!isProcess && <><option value="accountCode">Account code</option><option value="newAccountCode">New account code</option></>}<option value="description">Description</option><option value="propertyNumber">Property number</option><option value="remarks">Remarks</option></select></label>
+              <div className="search-box"><Search size={17} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder={`Search ${sectionLabel} entries...`} aria-label={`Search ${sectionLabel} entries`} /></div>
+              <button className="secondary-button" type="submit"><Search size={16} /> Search</button>
+            </form>
+            <div className="toolbar-actions rpcppe-database-actions"><button className="danger-button" disabled={!selectedIds.size} onClick={() => setShowRemoveConfirmation(true)}><Trash2 size={16} /> Remove {selectedIds.size ? `(${selectedIds.size})` : ""}</button></div>
+          </div>
+          {loadingRecords ? <div className="rpcppe-loading" role="status">Loading RPCPPE records...</div> : entryTable(filteredRecords)}
+        </section>}
+      </section>}
+    </main>
+    {showWorkbookPreview && <Modal title="RPCPPE workbook preview" className="rpcppe-preview-modal" onClose={() => setShowWorkbookPreview(false)}>
+      <nav className="rpcppe-sheet-tabs" role="tablist" aria-label="Workbook worksheets">{previewTabs.map((sheet) => <button type="button" role="tab" aria-selected={previewSheet === sheet.key} className={previewSheet === sheet.key ? "active" : ""} key={sheet.key} onClick={() => setPreviewSheet(sheet.key)}>{sheet.label}</button>)}</nav>
+      <div className="rpcppe-preview-sheet">
+        <h3>{previewTabs.find((sheet) => sheet.key === previewSheet)?.label}</h3>
+        {previewSheet === "summary" ? <RpcppeSummaryTable summary={summary} /> : <RpcppeRecordTable
+          records={[...(recordsBySection[previewSheet] || [])].sort((left, right) => Number(right.createdAt || 0) - Number(left.createdAt || 0))}
+          isProcess={previewSheet === RPCPPE_PROCESS_KEY}
+          readOnly
+        />}
+      </div>
+      <div className="rpcppe-preview-actions"><button className="secondary-button" onClick={() => setShowWorkbookPreview(false)}>Close preview</button><button className="primary-button" disabled={loadingRecords || recordLoadFailed || exporting} onClick={exportWorkbook}><Download size={16} /> Export Excel</button></div>
+    </Modal>}
+    {showPrintPreview && <Modal title="RPCPPE A4 print preview" className="rpcppe-print-modal" onClose={() => setShowPrintPreview(false)}>
+      <details className="rpcppe-print-settings">
+        <summary>Edit default print names</summary>
+        <div className="rpcppe-print-settings-grid">
+          {renderSignatoryFields("summarySignatories", "Summary signatories")}
+          {renderSignatoryFields("cobSignatories", "Fund final-page signatories")}
+          <fieldset className="rpcppe-print-signatory-group">
+            <legend>Accountability line</legend>
+            <label className="field"><span>Accountable person</span><input value={printSettings.accountable.name} onChange={(event) => updateAccountable("name", event.target.value)} /></label>
+            <label className="field"><span>Position / title</span><input value={printSettings.accountable.title} onChange={(event) => updateAccountable("title", event.target.value)} /></label>
+            <label className="field"><span>Accountability date</span><input value={printSettings.accountable.date} onChange={(event) => updateAccountable("date", event.target.value)} /></label>
+          </fieldset>
+        </div>
+        <button className="secondary-button" type="button" onClick={savePrintSettings}>Save as defaults</button>
+        {printSettingsStatus && <p className="rpcppe-print-settings-status" role="status">{printSettingsStatus}</p>}
+      </details>
+      <iframe ref={printFrame} className="rpcppe-print-frame" srcDoc={printHtml} title="RPCPPE A4 printable pages" />
+      <div className="rpcppe-preview-actions"><button className="secondary-button" onClick={() => setShowPrintPreview(false)}>Close preview</button><button className="primary-button" onClick={printA4Report}><Printer size={16} /> Print / Save as PDF</button></div>
+    </Modal>}
+    {showRemoveConfirmation && <Modal title={`Remove selected ${sectionLabel} entries?`} onClose={() => setShowRemoveConfirmation(false)}>
+      <p className="muted">This will permanently remove {selectedIds.size} selected {sectionLabel} entr{selectedIds.size === 1 ? "y" : "ies"}.</p>
+      <div className="rpcppe-preview-actions"><button className="secondary-button" onClick={() => setShowRemoveConfirmation(false)}>Cancel</button><button className="danger-button" onClick={removeSelected}><Trash2 size={16} /> Remove selected</button></div>
+    </Modal>}
+  </div>;
+}
+
+function formatRpcppeCurrency(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00";
+}
+
+function RpcppeSummaryTable({ summary }) {
+  return <div className="table-wrap rpcppe-table-wrap"><table className="rpcppe-summary-table"><thead><tr><th>Account code</th><th>New account code</th><th>Description</th>{RPCPPE_FUNDS.map((fund) => <th key={fund.key}>{fund.label}</th>)}<th>Grand total</th></tr></thead><tbody>
+    {summary.rows.map((row) => <tr key={row.newAccountCode || `${row.accountCode}-${row.description}`}><td>{row.accountCode || "—"}</td><td>{row.newAccountCode}</td><td>{row.description}</td>{RPCPPE_FUNDS.map((fund) => <td className="rpcppe-amount-cell" key={fund.key}>{formatRpcppeCurrency(row[fund.key])}</td>)}<td className="rpcppe-amount-cell">{formatRpcppeCurrency(row.grandTotal)}</td></tr>)}
+    <tr className="rpcppe-total-row"><td /><td /><th scope="row">TOTAL</th>{RPCPPE_FUNDS.map((fund) => <th className="rpcppe-amount-cell" key={fund.key}>{formatRpcppeCurrency(summary.total[fund.key])}</th>)}<th className="rpcppe-amount-cell">{formatRpcppeCurrency(summary.total.grandTotal)}</th></tr>
+  </tbody></table></div>;
+}
+
+function RpcppeRecordTable({ records, isProcess, readOnly = false, selectedIds = new Set(), allSelected = false, onToggleAll, onToggle, onEdit }) {
+  const headers = isProcess
+    ? ["Article", "Description", "Property Number", "Unit of Measure", "Unit Value", "Remarks"]
+    : ["Article", "Account Code", "New Account Code", "Account Description", "Description", "Property Number", "Unit of Measure", "Unit Value", "Qty per Property Card", "Qty per Physical Count", "Shortage/Overage Qty", "Shortage/Overage Value", "Remarks"];
+  const fields = isProcess
+    ? ["article", "description", "propertyNumber", "unitOfMeasure", "unitValue", "remarks"]
+    : ["article", "accountCode", "newAccountCode", "accountDescription", "description", "propertyNumber", "unitOfMeasure", "unitValue", "propertyCardQuantity", "physicalCountQuantity", "shortageOverageQuantity", "shortageOverageValue", "remarks"];
+  return <div className="table-wrap rpcppe-table-wrap"><table className={`rpcppe-record-table${isProcess ? " is-process" : ""}`}><thead><tr>{!readOnly && <th><input type="checkbox" checked={allSelected} onChange={onToggleAll} aria-label="Select all visible entries" /></th>}{headers.map((header) => <th key={header}>{header}</th>)}{!readOnly && <th>Action</th>}</tr></thead><tbody>
+    {records.map((record) => <tr key={record.id}>{!readOnly && <td><input type="checkbox" checked={selectedIds.has(record.id)} onChange={() => onToggle(record.id)} aria-label={`Select ${record.propertyNumber || record.description}`} /></td>}{fields.map((field) => <td className={field.toLowerCase().includes("value") ? "rpcppe-amount-cell" : ""} key={field}>{field.toLowerCase().includes("value") && record[field] !== "" && record[field] != null ? formatRpcppeCurrency(record[field]) : record[field] ?? ""}</td>)}{!readOnly && <td><button className="icon-button" type="button" title={`Edit ${record.propertyNumber || "entry"}`} onClick={() => onEdit(record)}><FilePenLine size={16} /></button></td>}</tr>)}
+    {!records.length && <tr><td className="rpcppe-empty-row" colSpan={headers.length + (readOnly ? 0 : 2)}>{readOnly ? "No entries saved." : "No matching entries."}</td></tr>}
+  </tbody></table></div>;
 }
 
 function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, setNotice }) {
@@ -1190,7 +1716,7 @@ function PurchaseOrderListWorkspace({ currentUser, onBack, onLogout, onUserUpdat
   return <div className="app-shell">
     <Header currentUser={currentUser} onLogout={onLogout} onUserUpdated={onUserUpdated} />
     <main className="page-content workspace">
-      <div className="po-list-heading">
+      <div className="workspace-heading po-list-workspace-heading">
         <button className="back-button" onClick={onBack}><ArrowLeft size={16} /> Systems</button>
         <div className="system-title po-list-title"><span className="system-title-icon"><ShoppingCart size={26} /></span><span><strong>PURCHASE ORDER LIST</strong><em>REGISTER AND TRACK PURCHASE ORDERS</em></span></div>
       </div>
@@ -1765,7 +2291,7 @@ function HubImageModal({ onClose }) {
   return <div className={`hub-image-backdrop${isClosing ? " is-closing" : ""}`} onMouseDown={(event) => event.target === event.currentTarget && closePopup()}>
     <div className="hub-image-dialog" role="dialog" aria-modal="true" aria-label="NIA Property HUB">
       <button className="hub-image-close" type="button" onClick={closePopup} aria-label="Close popup"><X size={22} /></button>
-      <img className="hub-image" src={`${import.meta.env.BASE_URL}nia-property-hub-popup.png`} alt="NIA Property HUB" />
+      <img className="hub-image" src={`${import.meta.env.BASE_URL}login-session-modal-bg.jpeg`} alt="NIA Property HUB" />
     </div>
   </div>;
 }
