@@ -1765,7 +1765,7 @@ function HubImageModal({ onClose }) {
   return <div className={`hub-image-backdrop${isClosing ? " is-closing" : ""}`} onMouseDown={(event) => event.target === event.currentTarget && closePopup()}>
     <div className="hub-image-dialog" role="dialog" aria-modal="true" aria-label="NIA Property HUB">
       <button className="hub-image-close" type="button" onClick={closePopup} aria-label="Close popup"><X size={22} /></button>
-      <img className="hub-image" src={`${import.meta.env.BASE_URL}nia-property-hub-popup.jpeg`} alt="NIA Property HUB" />
+      <img className="hub-image" src={`${import.meta.env.BASE_URL}nia-property-hub-popup.png`} alt="NIA Property HUB" />
     </div>
   </div>;
 }
