@@ -3,21 +3,22 @@
   "short_name": "Property HUB",
   "description": "NIA property and supply management system.",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#0d2f47",
   "icons": [
     {
-      "src": "property-hub-icon.png",
-      "sizes": "any",
+      "src": "property-hub-icon-192.png",
+      "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "property-hub-icon.png",
-      "sizes": "any",
+      "src": "property-hub-icon-512.png",
+      "sizes": "512x512",
       "type": "image/png",
-      "purpose": "maskable"
+      "purpose": "any"
     }
   ]
 }
