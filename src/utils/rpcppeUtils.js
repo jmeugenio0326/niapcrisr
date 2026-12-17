@@ -166,12 +166,28 @@ function ensurePageBreakPreviewView(xml) {
   return xml.replace(/(<worksheet\b[^>]*>)/, `$1${sheetViews}`);
 }
 
+function insertManualRowBreaks(xml, rowBreaks = []) {
+  const rowBreakIds = [...new Set(rowBreaks.filter((row) => Number.isInteger(row) && row > 0))]
+    .sort((left, right) => left - right);
+  if (!rowBreakIds.length) return xml;
+  const breaks = rowBreakIds.map((row) => `<brk id="${row}" max="16383" man="1"/>`).join("");
+  const markup = `<rowBreaks count="${rowBreakIds.length}" manualBreakCount="${rowBreakIds.length}">${breaks}</rowBreaks>`;
+  const existingBreaks = xml.match(/<rowBreaks\b[^>]*>[\s\S]*?<\/rowBreaks>/);
+  if (existingBreaks) return xml.replace(existingBreaks[0], markup);
+  const drawingIndex = xml.search(/<drawing\b/);
+  if (drawingIndex >= 0) return `${xml.slice(0, drawingIndex)}${markup}${xml.slice(drawingIndex)}`;
+  return xml.replace("</worksheet>", `${markup}</worksheet>`);
+}
+
 export const RPCPPE_PAGE_BREAK_PREVIEW_FEATURE = {
   files: {
     transform: {
       "xl/worksheets/sheet{id}.xml": {
-        transform(xml) {
-          return ensurePageBreakPreviewView(ensurePageSetupProperties(xml));
+        transform(xml, sheetOptions = {}) {
+          return insertManualRowBreaks(
+            ensurePageBreakPreviewView(ensurePageSetupProperties(xml)),
+            sheetOptions.rpcppePageBreaks
+          );
         },
         transformElementAttributes(tagName, attributes) {
           if (tagName === "sheetView") {
@@ -179,6 +195,9 @@ export const RPCPPE_PAGE_BREAK_PREVIEW_FEATURE = {
           }
           if (tagName === "pageSetup") {
             return { ...attributes, orientation: "landscape", fitToWidth: 1, fitToHeight: 0 };
+          }
+          if (tagName === "pageMargins") {
+            return { ...attributes, left: 0.39, right: 0.39, top: 0.39, bottom: 0.39, header: 0.2, footer: 0.2 };
           }
           return attributes;
         }
@@ -309,18 +328,18 @@ export function groupRpcppeRecordsByAccount(records, includeEmptyCategories = fa
     .map(([, group]) => group);
 }
 
-function numberCell(value, format = "#,##0.00") {
+function numberCell(value, format = "#,##0.00", style = {}) {
   const parsedValue = Number(value);
-  return { type: Number, value: Number.isFinite(parsedValue) ? parsedValue : 0, format };
+  return { type: Number, value: Number.isFinite(parsedValue) ? parsedValue : 0, ...style, format };
 }
 
 function stringCell(value, style = {}) {
   return { type: String, value: String(value ?? ""), ...style };
 }
 
-function headingRow(value, columnSpan) {
+function headingRow(value, columnSpan, style = {}) {
   return [
-    stringCell(value, { fontWeight: "bold", align: "center", columnSpan }),
+    stringCell(value, { fontWeight: "bold", align: "center", columnSpan, ...style }),
     ...Array(columnSpan - 1).fill(null)
   ];
 }
@@ -332,6 +351,64 @@ function headerCells(values) {
     wrap: true,
     backgroundColor: "#DCE8F5"
   }));
+}
+
+const RPCPPE_PRINT_FONT = "Times New Roman";
+const RPCPPE_CURRENCY_FORMAT = "#,##0.00;-#,##0.00;-";
+const RPCPPE_QUANTITY_FORMAT = "#,##0.##;-#,##0.##;0";
+const RPCPPE_TABLE_BORDER = { borderColor: "#000000", borderStyle: "thin" };
+
+function reportTextCell(value, style = {}) {
+  return stringCell(value, {
+    fontFamily: RPCPPE_PRINT_FONT,
+    fontSize: 8,
+    wrap: true,
+    alignVertical: "center",
+    ...style
+  });
+}
+
+function reportTableCell(value, style = {}) {
+  return reportTextCell(value, { ...RPCPPE_TABLE_BORDER, ...style });
+}
+
+function reportNumberCell(value, format = RPCPPE_CURRENCY_FORMAT, style = {}) {
+  return numberCell(value, format, {
+    fontFamily: RPCPPE_PRINT_FONT,
+    fontSize: 8,
+    wrap: true,
+    alignVertical: "center",
+    ...RPCPPE_TABLE_BORDER,
+    ...style
+  });
+}
+
+function reportHeaderCell(value, style = {}) {
+  return reportTableCell(value, {
+    fontWeight: "bold",
+    align: "center",
+    backgroundColor: "#DCE8F5",
+    ...style
+  });
+}
+
+function signatureRow(signatories, columnSpans, field, style = {}) {
+  const cells = [];
+  columnSpans.forEach((columnSpan, index) => {
+    const signatory = signatories[index];
+    cells.push(signatory ? reportTextCell(signatory[field], { columnSpan, ...style }) : null);
+    cells.push(...Array(columnSpan - 1).fill(null));
+  });
+  return cells;
+}
+
+function reportFooterRow(columnCount) {
+  return [reportTextCell("COA-EXT-Appendix73Rev00", {
+    columnSpan: columnCount,
+    fontSize: 8,
+    height: 14,
+    align: "left"
+  }), ...Array(columnCount - 1).fill(null)];
 }
 
 export function getRpcppePeriodLabel(reportDate) {
@@ -457,79 +534,66 @@ export function buildRpcppeSummaryRows(recordsBySection) {
   return { rows, total };
 }
 
-function buildSummarySheet(reportDate, summary) {
-  const headers = ["ACCOUNT CODE", "NEW ACCOUNT CODE", "DESCRIPTION", ...RPCPPE_FUNDS.map((fund) => fund.label), "GRAND TOTAL"];
-  const rowData = summary.rows.map((row) => [
-    stringCell(row.accountCode),
-    stringCell(row.newAccountCode),
-    stringCell(row.description),
-    ...RPCPPE_FUNDS.map((fund) => numberCell(row[fund.key])),
-    numberCell(row.grandTotal)
+function buildSummarySheet(reportDate, summary, signatories = []) {
+  const columnCount = 8;
+  const sourceLabels = {
+    "501-cob": "501 COB",
+    "501-lfps": "501-PROJECT",
+    "158-carp": "CARP 158",
+    "501-carp": "CARP 501"
+  };
+  const headerStyle = { height: 34 };
+  const headerRows = [
+    [
+      reportHeaderCell("ACCOUNT CODE", { rowSpan: 2, ...headerStyle }),
+      reportHeaderCell("NEW ACCOUNT CODE", { rowSpan: 2, ...headerStyle }),
+      reportHeaderCell("DESCRIPTION", { rowSpan: 2, ...headerStyle }),
+      ...RPCPPE_FUNDS.map((fund) => reportHeaderCell(sourceLabels[fund.key] || fund.label, headerStyle)),
+      reportHeaderCell("GRAND TOTAL", { rowSpan: 2, ...headerStyle })
+    ],
+    [null, null, null, ...RPCPPE_FUNDS.map(() => reportHeaderCell("", { height: 14 })), null]
+  ];
+  const rows = summary.rows.map((row) => [
+    reportTableCell(row.accountCode, { align: "center", height: 18 }),
+    reportTableCell(row.newAccountCode, { align: "center", height: 18 }),
+    reportTableCell(row.description, { align: "left", height: 18 }),
+    ...RPCPPE_FUNDS.map((fund) => reportNumberCell(row[fund.key], RPCPPE_CURRENCY_FORMAT, { align: "right", height: 18 })),
+    reportNumberCell(row.grandTotal, RPCPPE_CURRENCY_FORMAT, { align: "right", height: 18 })
   ]);
   const totalRow = [
-    stringCell(""),
-    stringCell(""),
-    stringCell("TOTAL", { fontWeight: "bold" }),
-    ...RPCPPE_FUNDS.map((fund) => numberCell(summary.total[fund.key])),
-    numberCell(summary.total.grandTotal)
+    reportTableCell("", { height: 18 }),
+    reportTableCell("TOTAL", { fontWeight: "bold", align: "center", height: 18 }),
+    reportTableCell("", { height: 18 }),
+    ...RPCPPE_FUNDS.map((fund) => reportNumberCell(summary.total[fund.key], RPCPPE_CURRENCY_FORMAT, { fontWeight: "bold", align: "right", height: 18 })),
+    reportNumberCell(summary.total.grandTotal, RPCPPE_CURRENCY_FORMAT, { fontWeight: "bold", align: "right", height: 18 })
   ];
+  const signatureRows = signatories.length ? [
+    signatureRow(signatories, [3, 2, 3], "label", { align: "left", height: 18 }),
+    Array.from({ length: columnCount }, () => reportTextCell("", { height: 20 })),
+    signatureRow(signatories, [3, 2, 3], "name", {
+      fontWeight: "bold",
+      textDecoration: { underline: true },
+      align: "center",
+      height: 18
+    }),
+    signatureRow(signatories, [3, 2, 3], "title", { align: "center", height: 16 })
+  ] : [];
   return [
-    headingRow("SUMMARY OF ANNUAL INVENTORY RPCPPE", headers.length),
-    headingRow(getRpcppePeriodLabel(reportDate), headers.length),
-    headerCells(headers),
-    ...rowData,
-    totalRow
-  ];
-}
-
-function buildFundSheet(reportDate, fund, records) {
-  const headers = [
-    "Article",
-    "Account Code",
-    "New Account Code",
-    "Account Description",
-    "Description",
-    "Property Number",
-    "Unit of Measure",
-    "Unit Value",
-    "Quantity per Property Card",
-    "Quantity per Physical Count",
-    "Shortage/Overage Quantity",
-    "Shortage/Overage Value",
-    "Remarks"
-  ];
-  const rows = records.map((record) => [
-    record.article,
-    record.accountCode,
-    record.newAccountCode,
-    record.accountDescription,
-    record.description,
-    record.propertyNumber,
-    record.unitOfMeasure,
-    record.unitValue,
-    record.propertyCardQuantity,
-    record.physicalCountQuantity,
-    record.shortageOverageQuantity,
-    record.shortageOverageValue,
-    record.remarks
-  ].map((value, index) => {
-    if ([7, 11].includes(index)) return value === "" || value == null ? stringCell("") : numberCell(value);
-    if ([8, 9, 10].includes(index)) return value === "" || value == null ? stringCell("") : numberCell(value, "#,##0.##");
-    return stringCell(value);
-  }));
-  const total = records.reduce((sum, record) => sum + (Number(record.unitValue) || 0), 0);
-  const totalVariance = records.reduce((sum, record) => sum + (Number(record.shortageOverageValue) || 0), 0);
-  const totalRow = Array(headers.length).fill(null).map(() => stringCell(""));
-  totalRow[0] = stringCell("TOTAL", { fontWeight: "bold" });
-  totalRow[7] = numberCell(total);
-  totalRow[11] = numberCell(totalVariance);
-  return [
-    headingRow("REPORT ON THE PHYSICAL COUNT OF PROPERTY, PLANT AND EQUIPMENT", headers.length),
-    headingRow(`Fund Cluster: ${fund.label}`, headers.length),
-    headingRow(`As at ${formatRpcppeReportDate(reportDate)}`, headers.length),
-    headerCells(headers),
+    headingRow(`SUMMARY OF ANNUAL INVENTORY RPCPPE CY ${new Date(`${reportDate}T00:00:00`).getFullYear()}`, columnCount, {
+      fontFamily: RPCPPE_PRINT_FONT,
+      fontSize: 10,
+      height: 20
+    }),
+    headingRow(`as of ${formatRpcppeReportDate(reportDate)}`, columnCount, {
+      fontFamily: RPCPPE_PRINT_FONT,
+      fontSize: 10,
+      height: 18
+    }),
+    ...headerRows,
     ...rows,
-    totalRow
+    totalRow,
+    ...signatureRows,
+    reportFooterRow(columnCount)
   ];
 }
 
@@ -551,115 +615,208 @@ function buildProcessSheet(reportDate, records) {
   ];
 }
 
-function buildFundReportSheet(reportDate, fund, group, accountable, signatories, finalGroup) {
-  const headers = [
-    "Article",
-    "Description",
-    "Property Number",
-    "Unit of Measure",
-    "Unit Value",
-    "Quantity per Property Card",
-    "Quantity per Physical Count",
-    "Shortage/Overage Quantity",
-    "Shortage/Overage Value",
-    "Remarks"
-  ];
-  const rows = group.records.map((record) => [
-    stringCell(record.article),
-    stringCell(record.description),
-    stringCell(record.propertyNumber),
-    stringCell(record.unitOfMeasure),
-    numberCell(record.unitValue),
-    record.propertyCardQuantity === "" || record.propertyCardQuantity == null ? stringCell("") : numberCell(record.propertyCardQuantity, "#,##0.##"),
-    record.physicalCountQuantity === "" || record.physicalCountQuantity == null ? stringCell("") : numberCell(record.physicalCountQuantity, "#,##0.##"),
-    record.shortageOverageQuantity === "" || record.shortageOverageQuantity == null ? stringCell("") : numberCell(record.shortageOverageQuantity, "#,##0.##"),
-    record.shortageOverageValue === "" || record.shortageOverageValue == null ? stringCell("") : numberCell(record.shortageOverageValue),
-    stringCell(record.remarks)
-  ]);
-  const pageSize = fund.key === "501-lfps" ? 15 : 10;
-  const blankRows = Array.from({ length: Math.max(0, pageSize - rows.length) }, () =>
-    Array.from({ length: headers.length }, () => stringCell(""))
-  );
-  const total = group.records.reduce((sum, record) => sum + (Number(record.unitValue) || 0), 0);
-  const totalRow = Array(headers.length).fill(null).map(() => stringCell(""));
-  totalRow[0] = stringCell("TOTAL", { fontWeight: "bold" });
-  totalRow[4] = numberCell(total);
-  const accountability = `For which ${accountable.name}, ${accountable.title}, NIA NVIMO is accountable, having assumed such accountability on ${accountable.date}`;
-  const signerRow = (field, style = {}) => {
-    const row = [];
-    signatories.forEach((signatory, index) => {
-      const columnSpan = [3, 2, 3, 2][index] || 1;
-      row.push(stringCell(signatory[field], { ...style, columnSpan }));
-      row.push(...Array(columnSpan - 1).fill(null));
+function paginateRpcppeRecords(records, pageSize) {
+  const pages = [];
+  for (let index = 0; index < records.length; index += pageSize) {
+    pages.push(records.slice(index, index + pageSize));
+  }
+  return pages.length ? pages : [[]];
+}
+
+function buildFundReportPage(reportDate, fund, group, records, accountable, signatories, {
+  firstPage,
+  finalGroup,
+  finalPage
+}) {
+  const columnCount = 10;
+  const rows = [];
+  if (firstPage || fund.key !== "501-lfps") {
+    const appendixRow = Array(columnCount).fill(null);
+    appendixRow[columnCount - 1] = reportTextCell("Appendix 73", {
+      align: "right",
+      fontStyle: "italic",
+      height: 12
     });
-    return row;
-  };
-  const signatureRows = finalGroup && signatories.length ? [
-    signerRow("label"),
-    Array(headers.length).fill(null),
-    signerRow("name", { fontWeight: "bold", align: "center" }),
-    signerRow("title", { align: "center" })
-  ] : [];
-  return [
-    headingRow("REPORT ON THE PHYSICAL COUNT OF PROPERTY, PLANT AND EQUIPMENT", headers.length),
-    headingRow(group.code ? `${group.description} (${group.code})` : group.description, headers.length),
-    headingRow(`As at ${formatRpcppeReportDate(reportDate)}`, headers.length),
-    [stringCell("Fund Cluster:"), stringCell(fund.label), ...Array(headers.length - 2).fill(null)],
-    [stringCell(accountability, { columnSpan: headers.length }), ...Array(headers.length - 1).fill(null)],
-    headerCells(headers),
-    ...rows,
-    ...blankRows,
-    totalRow,
-    ...signatureRows
-  ];
+    rows.push(
+      appendixRow,
+      headingRow("REPORT ON THE PHYSICAL COUNT OF PROPERTY, PLANT AND EQUIPMENT", columnCount, {
+        fontFamily: RPCPPE_PRINT_FONT,
+        fontSize: 10,
+        height: 18
+      }),
+      headingRow(group.code ? `${group.description} (${group.code})` : group.description, columnCount, {
+        fontFamily: RPCPPE_PRINT_FONT,
+        fontSize: 10,
+        height: 18
+      }),
+      headingRow(`As at ${formatRpcppeReportDate(reportDate)}`, columnCount, {
+        fontFamily: RPCPPE_PRINT_FONT,
+        fontSize: 10,
+        height: 18
+      })
+    );
+  }
+
+  if (firstPage) {
+    rows.push([
+      reportTextCell("Fund Cluster:", { fontWeight: "bold", height: 18 }),
+      reportTextCell(fund.label, {
+        fontWeight: "bold",
+        align: "center",
+        bottomBorderColor: "#000000",
+        bottomBorderStyle: "thin",
+        height: 18
+      }),
+      ...Array(columnCount - 2).fill(null)
+    ]);
+    const accountabilityLine = `For which ${accountable.name}, ${accountable.title}, NIA NVIMO is accountable, having assumed such accountability on ${accountable.date}`;
+    rows.push([
+      reportTextCell(accountabilityLine, { columnSpan: columnCount, align: "left", height: 20 }),
+      ...Array(columnCount - 1).fill(null)
+    ]);
+  }
+
+  if (firstPage) {
+    rows.push(
+      [
+        reportHeaderCell("Article", { rowSpan: 2, height: 36 }),
+        reportHeaderCell("Description", { rowSpan: 2, height: 36 }),
+        reportHeaderCell("Property Number", { rowSpan: 2, height: 36 }),
+        reportHeaderCell("Unit of Measure", { rowSpan: 2, height: 36 }),
+        reportHeaderCell("Unit Value", { rowSpan: 2, height: 36 }),
+        reportHeaderCell("Quantity per Property Card", { height: 36 }),
+        reportHeaderCell("Quantity per Physical Count", { height: 36 }),
+        reportHeaderCell("Shortage/Overage", { columnSpan: 2, height: 36 }),
+        null,
+        reportHeaderCell("Remarks", { rowSpan: 2, height: 36 })
+      ],
+      [
+        null,
+        null,
+        null,
+        null,
+        null,
+        reportHeaderCell("(Quantity)", { height: 18 }),
+        reportHeaderCell("(Quantity)", { height: 18 }),
+        reportHeaderCell("Quantity", { height: 18 }),
+        reportHeaderCell("Value", { height: 18 }),
+        null
+      ]
+    );
+  }
+
+  rows.push(...records.map((record) => [
+    reportTableCell(record.article, { height: 20 }),
+    reportTableCell(record.description, { height: 20 }),
+    reportTableCell(record.propertyNumber, { align: "center", fontStyle: "italic", height: 20 }),
+    reportTableCell(record.unitOfMeasure, { align: "center", height: 20 }),
+    reportNumberCell(record.unitValue, RPCPPE_CURRENCY_FORMAT, { align: "right", height: 20 }),
+    record.propertyCardQuantity === "" || record.propertyCardQuantity == null
+      ? reportTableCell("", { align: "center", height: 20 })
+      : reportNumberCell(record.propertyCardQuantity, RPCPPE_QUANTITY_FORMAT, { align: "center", height: 20 }),
+    record.physicalCountQuantity === "" || record.physicalCountQuantity == null
+      ? reportTableCell("", { align: "center", height: 20 })
+      : reportNumberCell(record.physicalCountQuantity, RPCPPE_QUANTITY_FORMAT, { align: "center", height: 20 }),
+    record.shortageOverageQuantity === "" || record.shortageOverageQuantity == null
+      ? reportTableCell("", { align: "center", height: 20 })
+      : reportNumberCell(record.shortageOverageQuantity, RPCPPE_QUANTITY_FORMAT, { align: "center", height: 20 }),
+    record.shortageOverageValue === "" || record.shortageOverageValue == null
+      ? reportTableCell("", { align: "right", height: 20 })
+      : reportNumberCell(record.shortageOverageValue, RPCPPE_CURRENCY_FORMAT, { align: "right", height: 20 }),
+    reportTableCell(record.remarks, { height: 20 })
+  ]));
+
+  const pageSize = fund.key === "501-lfps" ? 15 : 10;
+  rows.push(...Array.from({ length: Math.max(0, pageSize - records.length) }, () =>
+    Array.from({ length: columnCount }, () => reportTableCell("", { height: 18 }))
+  ));
+
+  if (finalPage) {
+    const total = group.records.reduce((sum, record) => sum + (Number(record.unitValue) || 0), 0);
+    const totalRow = Array.from({ length: columnCount }, () => reportTableCell("", { height: 20 }));
+    totalRow[0] = reportTableCell("TOTAL", { fontWeight: "bold", height: 20 });
+    totalRow[4] = reportNumberCell(total, RPCPPE_CURRENCY_FORMAT, { fontWeight: "bold", align: "right", height: 20 });
+    rows.push(totalRow);
+  }
+
+  if (finalGroup && finalPage && signatories.length) {
+    rows.push(
+      signatureRow(signatories, [3, 2, 3, 2], "label", { align: "left", height: 18 }),
+      Array.from({ length: columnCount }, () => reportTextCell("", { height: 20 })),
+      signatureRow(signatories, [3, 2, 3, 2], "name", {
+        fontWeight: "bold",
+        textDecoration: { underline: true },
+        align: "center",
+        height: 18
+      }),
+      signatureRow(signatories, [3, 2, 3, 2], "title", { align: "center", height: 16 })
+    );
+  }
+
+  rows.push(reportFooterRow(columnCount));
+  return rows;
+}
+
+function buildFundReportSheet(reportDate, fund, groups, accountable, signatories) {
+  const data = [];
+  const pageBreaks = [];
+  const pageSize = fund.key === "501-lfps" ? 15 : 10;
+  groups.forEach((group, groupIndex) => {
+    const pages = paginateRpcppeRecords(group.records, pageSize);
+    pages.forEach((records, pageIndex) => {
+      if (data.length) pageBreaks.push(data.length);
+      data.push(...buildFundReportPage(reportDate, fund, group, records, accountable, signatories, {
+        firstPage: pageIndex === 0,
+        finalGroup: groupIndex === groups.length - 1,
+        finalPage: pageIndex === pages.length - 1
+      }));
+    });
+  });
+  return { data, pageBreaks };
 }
 
 export function buildRpcppeWorkbookSheets(recordsBySection, reportDate, {
-  includePrintReports = false,
   printSettings,
   customCategoriesByFund = {}
 } = {}) {
   const summary = buildRpcppeSummaryRows(recordsBySection);
-  const summaryWidths = [14, 22, 52, 16, 16, 16, 16, 18].map((width) => ({ width }));
-  const fundWidths = [24, 14, 22, 44, 44, 36, 16, 18, 19, 19, 22, 22, 42].map((width) => ({ width }));
-  const baseSheets = [
+  const summaryWidths = [10, 12, 43, 20, 20, 20, 20, 23].map((width) => ({ width }));
+  const summarySignatories = printSettings?.summarySignatories || [];
+  const accountable = printSettings?.accountable || { name: "", title: "", date: "" };
+  const cobSignatories = printSettings?.cobSignatories || [];
+  const fundSheets = RPCPPE_FUNDS.map((fund) => {
+    const records = recordsBySection[fund.key] || [];
+    const categoryChoices = getRpcppeCategoriesForFund(fund.key, customCategoriesByFund, records);
+    const groups = groupRpcppeRecordsByAccount(records, true, categoryChoices);
+    if (!groups.length) groups.push({ code: "", description: "Property, Plant and Equipment", records: [] });
+    const { data, pageBreaks } = buildFundReportSheet(reportDate, fund, groups, accountable, cobSignatories);
+    const fundWidths = fund.key === "501-lfps"
+      ? [11, 22, 19, 8, 16, 10, 9, 6, 6, 16]
+      : [11, 18, 19, 8, 12, 12, 9, 8, 8, 18];
+    return {
+      sheet: fund.label,
+      data,
+      rpcppePageBreaks: pageBreaks,
+      columns: fundWidths.map((width) => ({ width })),
+      orientation: "landscape",
+      showGridLines: false
+    };
+  });
+  return [
     {
       sheet: getRpcppePeriodLabel(reportDate),
-      data: buildSummarySheet(reportDate, summary),
+      data: buildSummarySheet(reportDate, summary, summarySignatories),
       columns: summaryWidths,
       orientation: "landscape",
-      stickyRowsCount: 3
+      showGridLines: false
     },
-    ...RPCPPE_FUNDS.map((fund) => ({
-      sheet: fund.label,
-      data: buildFundSheet(reportDate, fund, recordsBySection[fund.key] || []),
-      columns: fundWidths,
-      orientation: "landscape",
-      stickyRowsCount: 4
-    })),
+    ...fundSheets,
     {
       sheet: "process",
       data: buildProcessSheet(reportDate, recordsBySection[RPCPPE_PROCESS_KEY] || []),
       columns: [22, 48, 36, 18, 18, 42].map((width) => ({ width })),
       orientation: "landscape",
-      stickyRowsCount: 3
+      showGridLines: false
     }
   ];
-  if (!includePrintReports) return baseSheets;
-
-  const printReportSheets = RPCPPE_FUNDS.flatMap((fund) => {
-    const records = recordsBySection[fund.key] || [];
-    const categoryChoices = getRpcppeCategoriesForFund(fund.key, customCategoriesByFund, records);
-    const groups = groupRpcppeRecordsByAccount(records, true, categoryChoices);
-    const accountable = printSettings?.accountable || { name: "", title: "", date: "" };
-    const signatories = printSettings?.cobSignatories || [];
-    return groups.map((group, index) => ({
-      sheet: `${fund.key === "501-cob" ? "COB" : fund.key === "501-lfps" ? "LFPS" : fund.key.toUpperCase()} ${group.code || index + 1}`.slice(0, 31),
-      data: buildFundReportSheet(reportDate, fund, group, accountable, signatories, index === groups.length - 1),
-      columns: [18, 42, 34, 14, 16, 19, 19, 22, 22, 36].map((width) => ({ width })),
-      orientation: "landscape",
-      stickyRowsCount: 6
-    }));
-  });
-  return [...baseSheets, ...printReportSheets];
 }

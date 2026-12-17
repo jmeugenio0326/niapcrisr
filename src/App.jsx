@@ -1094,12 +1094,15 @@ function RpcppeWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice,
     try {
       const { default: writeXlsxFile } = await import("write-excel-file/browser");
       const sheets = buildRpcppeWorkbookSheets(recordsBySection, reportDate, {
-        includePrintReports: true,
         printSettings,
         customCategoriesByFund
       });
-      await writeXlsxFile(sheets, { features: [RPCPPE_PAGE_BREAK_PREVIEW_FEATURE] }).toFile(`RPCPPE-${new Date().getFullYear()}.xlsx`);
-      setNotice({ type: "success", text: "RPCPPE workbook exported with summary, fund data, and print-ready report sheets for every fund." });
+      await writeXlsxFile(sheets, {
+        features: [RPCPPE_PAGE_BREAK_PREVIEW_FEATURE],
+        fontFamily: "Times New Roman",
+        fontSize: 8
+      }).toFile(`RPCPPE-${new Date().getFullYear()}.xlsx`);
+      setNotice({ type: "success", text: "RPCPPE workbook exported with print-ready summary and fund worksheets." });
     } catch (error) {
       setNotice({
         type: "error",

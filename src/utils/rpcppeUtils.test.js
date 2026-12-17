@@ -143,7 +143,9 @@ describe("RPCPPE utilities", () => {
       "501-carp": [],
       process: [{ article: "Note", description: "In process", unitValue: 5000 }]
     };
-    const sheets = buildRpcppeWorkbookSheets(recordsBySection, "2026-12-31");
+    const sheets = buildRpcppeWorkbookSheets(recordsBySection, "2026-12-31", {
+      printSettings: DEFAULT_RPCPPE_PRINT_SETTINGS
+    });
 
     expect(sheets.map((sheet) => sheet.sheet)).toEqual([
       "Summary as of dec. 2026",
@@ -155,36 +157,60 @@ describe("RPCPPE utilities", () => {
     ]);
     expect(sheets[0].sheet).toBe(getRpcppePeriodLabel("2026-12-31"));
     expect(sheets[0].data[0]).toHaveLength(8);
-    expect(sheets[1].data[0]).toHaveLength(13);
+    expect(sheets[1].data[0]).toHaveLength(10);
     expect(sheets[5].data[0]).toHaveLength(6);
-    expect(sheets[0].data[sheets[0].data.length - 1][7]).toMatchObject({ type: Number, value: 1250 });
+    const summaryTotal = sheets[0].data.find((row) => row[1]?.value === "TOTAL");
+    expect(summaryTotal[7]).toMatchObject({ type: Number, value: 1250 });
+    expect(sheets[0].data.flat().map((cell) => cell?.value)).toContain("NOEL M. LIBAN");
     expect(sheets.every((sheet) => sheet.orientation === "landscape")).toBe(true);
   });
 
-  it("adds a printable workbook sheet for every fund category choice, including empty reports", () => {
-    const sheets = buildRpcppeWorkbookSheets({}, "2026-12-31", {
-      includePrintReports: true,
+  it("keeps all printable categories and signatories inside the six summary and fund tabs", () => {
+    const cobRecords = Array.from({ length: 11 }, (_, index) => ({
+      article: "Computer",
+      accountCode: "221",
+      newAccountCode: "1-06-05-020",
+      accountDescription: "Office Equipment",
+      description: `Laptop ${index + 1}`,
+      propertyNumber: `PN-${index + 1}`,
+      unitOfMeasure: "Unit",
+      unitValue: 200,
+      propertyCardQuantity: 1,
+      physicalCountQuantity: 1,
+      shortageOverageQuantity: 0,
+      shortageOverageValue: 0,
+      remarks: ""
+    }));
+    const sheets = buildRpcppeWorkbookSheets({ "501-cob": cobRecords }, "2026-12-31", {
       printSettings: DEFAULT_RPCPPE_PRINT_SETTINGS,
       customCategoriesByFund: {
         "501-carp": [{ description: "Special Assets", custom: true }]
       }
     });
-    const cobLand = sheets.find((sheet) => sheet.sheet === "COB 1-06-01-010");
-    const lfpsOffice = sheets.find((sheet) => sheet.sheet === "LFPS 1-06-05-020");
-    const carpWater = sheets.find((sheet) => sheet.sheet === "158-CARP 1-06-03-040");
-    const carpOffice = sheets.find((sheet) => sheet.sheet === "501-CARP 1-06-05-020");
-    const categoryCount = Object.values(RPCPPE_DEFAULT_CATEGORY_CODES_BY_FUND).reduce((total, codes) => total + codes.length, 0);
-    const customCarp = sheets.find((sheet) => sheet.sheet === "501-CARP 4");
+    const getValues = (sheet) => sheet.data.flat().map((cell) => cell?.value);
+    const cob = sheets.find((sheet) => sheet.sheet === "501 COB");
+    const carp = sheets.find((sheet) => sheet.sheet === "501 CARP");
+    const officeEquipmentPages = cob.data.filter((row) =>
+      row.some((cell) => cell?.value === "Office Equipment (1-06-05-020)")
+    );
 
-    expect(sheets).toHaveLength(6 + categoryCount + 1);
-    expect(cobLand.data[0][0].value).toBe("REPORT ON THE PHYSICAL COUNT OF PROPERTY, PLANT AND EQUIPMENT");
-    expect(cobLand.data[1][0].value).toBe("Land (1-06-01-010)");
-    expect(cobLand.data[5]).toHaveLength(10);
-    expect(cobLand.data.slice(6, 16).every((row) => row[0].value === "")).toBe(true);
-    expect(lfpsOffice.data.slice(6, 21).every((row) => row[0].value === "")).toBe(true);
-    expect(carpWater.data[1][0].value).toBe("Water Supply System (1-06-03-040)");
-    expect(carpOffice.data[1][0].value).toBe("Office Equipment (1-06-05-020)");
-    expect(customCarp.data[1][0].value).toBe("Special Assets");
+    expect(sheets.map((sheet) => sheet.sheet)).toEqual([
+      "Summary as of dec. 2026",
+      "501 COB",
+      "501 LFPS",
+      "158 CARP",
+      "501 CARP",
+      "process"
+    ]);
+    expect(getValues(cob)).toContain("Land (1-06-01-010)");
+    expect(getValues(cob)).toContain("Water Supply System (1-06-03-040)");
+    expect(officeEquipmentPages).toHaveLength(2);
+    expect(cob.rpcppePageBreaks).toHaveLength(12);
+    expect(carp.rpcppePageBreaks).toHaveLength(3);
+    expect(getValues(carp)).toContain("Special Assets");
+    expect(getValues(carp)).toContain("ADELO JOEL D. ORATA");
+    expect(getValues(cob)).toContain("Laptop 11");
+    expect(getValues(sheets[0])).toContain("FELIPA S. SUMER");
   });
 
   it("prints custom categories after the configured fund categories", () => {
@@ -220,14 +246,23 @@ describe("RPCPPE utilities", () => {
     const transformedXml = feature.transform(sheetXml);
     const sheetViewAttributes = feature.transformElementAttributes("sheetView", { workbookViewId: 0 });
     const pageSetupAttributes = feature.transformElementAttributes("pageSetup", { orientation: "landscape" });
+    const pageMarginAttributes = feature.transformElementAttributes("pageMargins", { left: 0.7 });
 
     expect(transformedXml).toContain('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
     expect(transformedXml).toContain('view="pageBreakPreview"');
     expect(sheetViewAttributes.view).toBe("pageBreakPreview");
     expect(pageSetupAttributes).toMatchObject({ fitToWidth: 1, fitToHeight: 0, orientation: "landscape" });
+    expect(pageMarginAttributes).toMatchObject({ left: 0.39, top: 0.39, right: 0.39, bottom: 0.39 });
 
     const sheetWithoutViews = feature.transform('<worksheet><dimension ref="A1:A1"/><sheetData/></worksheet>');
     expect(sheetWithoutViews).toContain('<dimension ref="A1:A1"/><sheetViews><sheetView view="pageBreakPreview" workbookViewId="0"/></sheetViews>');
+    const sheetWithPageBreaks = feature.transform(sheetWithoutViews, { rpcppePageBreaks: [15, 30] });
+    expect(sheetWithPageBreaks).toContain('<rowBreaks count="2" manualBreakCount="2"><brk id="15" max="16383" man="1"/><brk id="30" max="16383" man="1"/></rowBreaks>');
+    const sheetWithDrawing = feature.transform(
+      '<worksheet><sheetData/><drawing r:id="drawing"/></worksheet>',
+      { rpcppePageBreaks: [15] }
+    );
+    expect(sheetWithDrawing.indexOf("<rowBreaks")).toBeLessThan(sheetWithDrawing.indexOf("<drawing"));
   });
 
   it("builds A4 summary and 501 COB print pages using the selected date and category title", () => {
