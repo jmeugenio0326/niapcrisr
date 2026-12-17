@@ -344,7 +344,7 @@ export function getRpcppePeriodLabel(reportDate) {
 export function formatRpcppeReportDate(reportDate) {
   const date = new Date(`${reportDate}T00:00:00`);
   const validDate = Number.isFinite(date.getTime()) ? date : new Date();
-  return validDate.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  return `${validDate.toLocaleString("en-US", { month: "long" })}, ${validDate.getFullYear()}`;
 }
 
 export function validateRpcppeRecord(record, sectionKey) {

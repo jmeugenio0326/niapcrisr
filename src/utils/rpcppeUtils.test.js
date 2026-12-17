@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildRpcppeSummaryRows,
   buildRpcppeWorkbookSheets,
+  formatRpcppeReportDate,
   getRpcppeCategoriesForFund,
   getRpcppePeriodLabel,
   matchesRpcppeRecord,
@@ -20,6 +21,11 @@ import {
 } from "./rpcppePrintUtils";
 
 describe("RPCPPE utilities", () => {
+  it("formats RPCPPE report periods with only the month and year", () => {
+    expect(formatRpcppeReportDate("2026-12-17")).toBe("December, 2026");
+    expect(formatRpcppeReportDate("2026-12-01")).toBe("December, 2026");
+  });
+
   it("calculates fund totals by new account code and excludes process notes", () => {
     const recordsBySection = {
       "501-cob": [
@@ -253,7 +259,8 @@ describe("RPCPPE utilities", () => {
 
     expect(html).toContain("@page{size:A4 landscape");
     expect(html).toContain("SUMMARY OF ANNUAL INVENTORY RPCPPE CY 2026");
-    expect(html).toContain("as of December 31, 2026");
+    expect(html).toContain("as of December, 2026");
+    expect(html).not.toContain("December 31, 2026");
     expect(html).toContain("501-PROJECT");
     expect(html).toContain("Land (1-06-01-010)");
     expect(html).toContain("ADELO JOEL D. ORATA");
@@ -277,7 +284,7 @@ describe("RPCPPE utilities", () => {
 
     expect(html.match(/class="print-page cob-page/g)).toHaveLength(RPCPPE_DEFAULT_CATEGORY_CODES_BY_FUND["501-cob"].length + 1);
     expect(html).toContain("Laptop 11");
-    expect(html).toContain("As at December 31, 2026");
+    expect(html).toContain("As at December, 2026");
   });
 
   it("prints one empty-or-populated COB report per account choice in form order", () => {

@@ -1,4 +1,5 @@
 import {
+  formatRpcppeReportDate,
   getRpcppeCategoriesForFund,
   groupRpcppeRecordsByAccount,
   RPCPPE_FUNDS
@@ -72,12 +73,6 @@ function formatCurrency(value) {
     : "-";
 }
 
-function formatDate(reportDate) {
-  const date = new Date(`${reportDate}T00:00:00`);
-  const validDate = Number.isFinite(date.getTime()) ? date : new Date();
-  return validDate.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-}
-
 function renderSignatories(signatories, className = "") {
   return `<div class="signatories ${className}">${signatories.map((signatory) => `
     <div class="signatory">
@@ -110,7 +105,7 @@ function renderSummaryPage(summary, reportDate, settings) {
   return `<section class="print-page summary-page">
     <header class="summary-title">
       <strong>SUMMARY OF ANNUAL INVENTORY RPCPPE CY ${year}</strong>
-      <strong>as of ${escapeHtml(formatDate(reportDate))}</strong>
+      <strong>as of ${escapeHtml(formatRpcppeReportDate(reportDate))}</strong>
     </header>
     <table class="summary-table">
       <colgroup><col class="account-code"><col class="new-account"><col class="description">
@@ -159,7 +154,7 @@ function renderCobPage(group, records, reportDate, settings, fund, { firstPage, 
     <div class="appendix">Appendix 73</div>
     <strong>REPORT ON THE PHYSICAL COUNT OF PROPERTY, PLANT AND EQUIPMENT</strong>
     <strong>${escapeHtml(title)}</strong>
-    <span>As at ${escapeHtml(formatDate(reportDate))}</span>
+    <span>As at ${escapeHtml(formatRpcppeReportDate(reportDate))}</span>
   </header>` : "";
   const fundBlock = firstPage ? `<div class="fund-cluster"><span>Fund Cluster:</span><strong>${escapeHtml(fund.label)}</strong></div><p class="accountability">${escapeHtml(accountability)}</p>` : "";
   const pageSize = fund.key === "501-lfps" ? 15 : 10;

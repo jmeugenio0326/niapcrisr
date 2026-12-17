@@ -86,6 +86,7 @@ const MIN_LOGIN_LOADING_MS = 150;
 const SESSION_USER_KEY = "pcrsir-user";
 const SESSION_ACTIVITY_KEY = "pcrsir-last-activity";
 const SESSION_VIEW_KEY = "pcrsir-view";
+const APP_INSTALLED_KEY = "nia-property-hub-installed";
 const PC_RIS_TAB_KEY = "pcrsir-pc-ris-tab";
 const IAR_TAB_KEY = "pcrsir-iar-tab";
 const PO_REPORT_TAB_KEY = "pcrsir-po-report-tab";
@@ -118,6 +119,15 @@ function isHttpUrl(value) {
   } catch {
     return false;
   }
+}
+
+function isRunningAsInstalledApp() {
+  const displayModes = ["standalone", "minimal-ui", "fullscreen", "window-controls-overlay"];
+  return localStorage.getItem(APP_INSTALLED_KEY) === "true" ||
+    window.navigator.standalone === true || (
+      typeof window.matchMedia === "function" &&
+      displayModes.some((mode) => window.matchMedia(`(display-mode: ${mode})`).matches)
+    );
 }
 
 function restorePropertyTagQrSettings() {
@@ -319,7 +329,7 @@ function App() {
 
   if (appLoading) return <LoadingScreen message={lockedUser ? "Loading your locked session..." : "Loading NIA Property HUB..."} />;
   if (!user) return <>
-    <Login onLogin={login} lockedUser={lockedUser} />
+    <Login onLogin={login} lockedUser={lockedUser} showHubPopup={showHubPopup} />
     {showHubPopup && <HubImageModal onClose={() => setShowHubPopup(false)} />}
   </>;
   if (showIar) {
@@ -356,13 +366,53 @@ function LoadingScreen({ message }) {
   </main>;
 }
 
-function Login({ onLogin, lockedUser }) {
+function Login({ onLogin, lockedUser, showHubPopup }) {
   const [username, setUsername] = useState(() => lockedUser?.id || getRememberedUsername());
   const [usernameLocked, setUsernameLocked] = useState(() => Boolean(lockedUser || getRememberedUsername()));
   const [digits, setDigits] = useState(["", "", "", ""]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [invalidAttempt, setInvalidAttempt] = useState(0);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const [installError, setInstallError] = useState("");
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (event) => {
+      event.preventDefault();
+      localStorage.removeItem(APP_INSTALLED_KEY);
+      if (isRunningAsInstalledApp()) return;
+      setDeferredInstallPrompt(event);
+    };
+    const handleAppInstalled = () => {
+      localStorage.setItem(APP_INSTALLED_KEY, "true");
+      setDeferredInstallPrompt(null);
+      setShowInstallModal(false);
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    window.addEventListener("appinstalled", handleAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, [showHubPopup, lockedUser]);
+
+  useEffect(() => {
+    if (deferredInstallPrompt && !showHubPopup && !lockedUser && !isRunningAsInstalledApp()) {
+      setShowInstallModal(true);
+    }
+  }, [deferredInstallPrompt, showHubPopup, lockedUser]);
+
+  useEffect(() => {
+    if (!showInstallModal) return undefined;
+    const handleEscape = (event) => {
+      if (event.key !== "Escape") return;
+      setShowInstallModal(false);
+      setDeferredInstallPrompt(null);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [showInstallModal]);
 
   useEffect(() => {
     if (username) document.getElementById("passcode-0")?.focus();
@@ -421,6 +471,28 @@ function Login({ onLogin, lockedUser }) {
     if (enteredDigits && next.join("").length === 4) submit(next.join(""));
   };
 
+  const installApp = async () => {
+    if (!deferredInstallPrompt) return;
+    setInstallError("");
+    try {
+      await deferredInstallPrompt.prompt();
+      const { outcome } = await deferredInstallPrompt.userChoice;
+      if (outcome === "accepted") {
+        localStorage.setItem(APP_INSTALLED_KEY, "true");
+      }
+      setDeferredInstallPrompt(null);
+      setShowInstallModal(false);
+    } catch (installPromptError) {
+      setInstallError(installPromptError instanceof Error
+        ? `Could not open the installation prompt: ${installPromptError.message}`
+        : "Could not open the installation prompt.");
+    }
+  };
+  const dismissInstallModal = () => {
+    setShowInstallModal(false);
+    setDeferredInstallPrompt(null);
+  };
+
   if (busy) return <LoadingScreen message="Signing in to NIA Property HUB..." />;
 
   return <>
@@ -442,6 +514,14 @@ function Login({ onLogin, lockedUser }) {
       </section>
     </main>
     <DeveloperCreditWidget />
+    {showInstallModal && <Modal title="Install NIA Property HUB" onClose={dismissInstallModal} className="install-app-modal">
+      <p className="muted">Click Install to add the application to your device for quick access.</p>
+      {installError && <p className="form-error" role="alert">{installError}</p>}
+      <div className="install-app-actions">
+        {deferredInstallPrompt && <button className="primary-button" onClick={installApp}><Download size={16} /> Install</button>}
+        <button className="secondary-button" onClick={dismissInstallModal}>Not now</button>
+      </div>
+    </Modal>}
   </>;
 }
 
@@ -791,7 +871,7 @@ function getRpcppeCategoryOptionValue(category) {
 function RpcppeWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice, setNotice }) {
   const [activeSection, setActiveSection] = useState(null);
   const [tab, setTab] = useState(() => restoreTab(RPCPPE_TAB_KEY));
-  const [reportDate, setReportDate] = useState(getLocalDateInputValue());
+  const [reportDate, setReportDate] = useState(() => `${getLocalDateInputValue().slice(0, 7)}-01`);
   const [recordsBySection, setRecordsBySection] = useState({});
   const [loadingRecords, setLoadingRecords] = useState(true);
   const [recordLoadFailed, setRecordLoadFailed] = useState(false);
@@ -1018,7 +1098,7 @@ function RpcppeWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice,
         printSettings,
         customCategoriesByFund
       });
-      await writeXlsxFile(sheets, { features: [RPCPPE_PAGE_BREAK_PREVIEW_FEATURE] }).toFile(`RPCPPE-${reportDate}.xlsx`);
+      await writeXlsxFile(sheets, { features: [RPCPPE_PAGE_BREAK_PREVIEW_FEATURE] }).toFile(`RPCPPE-${new Date().getFullYear()}.xlsx`);
       setNotice({ type: "success", text: "RPCPPE workbook exported with summary, fund data, and print-ready report sheets for every fund." });
     } catch (error) {
       setNotice({
@@ -1076,7 +1156,7 @@ function RpcppeWorkspace({ currentUser, onBack, onLogout, onUserUpdated, notice,
     onEdit={editEntry}
   />;
   const workspaceActions = <>
-    <label className="rpcppe-date-field"><span>As of date</span><input type="date" required value={reportDate} onChange={(event) => setReportDate(event.target.value || getLocalDateInputValue())} /></label>
+    <label className="rpcppe-date-field"><span>Month and year</span><input type="month" required value={reportDate.slice(0, 7)} onChange={(event) => setReportDate(event.target.value ? `${event.target.value}-01` : `${getLocalDateInputValue().slice(0, 7)}-01`)} /></label>
     <button className="secondary-button" disabled={loadingRecords || recordLoadFailed} onClick={previewWorkbook}>Preview workbook</button>
     {activeSection !== RPCPPE_PROCESS_KEY && <button className="secondary-button" disabled={loadingRecords || recordLoadFailed} onClick={() => setShowPrintPreview(true)}><Printer size={16} /> Print A4</button>}
     <button className="primary-button" disabled={loadingRecords || recordLoadFailed || exporting} onClick={exportWorkbook}><Download size={16} /> {loadingRecords ? "Loading..." : exporting ? "Exporting..." : "Export Excel"}</button>

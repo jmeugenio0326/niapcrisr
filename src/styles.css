@@ -132,6 +132,7 @@ img.brand-icon{background:transparent;object-fit:contain;border-radius:0}
 .profile-avatar-choice>svg{position:absolute;top:6px;right:6px;color:var(--blue)}
 .profile-avatar-save{margin-top:12px!important}
 @media(max-width:520px){.profile-detail-list>div{align-items:flex-start;flex-direction:column;gap:4px}.profile-detail-list dd{text-align:left}}
+.install-app-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
 .hub-image-backdrop{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:0;background:#101b2ccc;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:hub-popup-backdrop-in 520ms ease-out both}
 .hub-image-backdrop.is-closing{animation:hub-popup-fade-out 240ms ease-in both}
 .hub-image-dialog{position:relative;display:grid;place-items:center;max-width:80vw;max-height:80vh;padding:8px;border:1px solid #ffffffc9;border-radius:24px;background:linear-gradient(145deg,#fff 0%,#a9bdd8 36%,#233954 100%);box-shadow:0 2px 0 #ffffffa6 inset,0 -3px 0 #17314b inset,0 28px 55px #06142688,0 8px 0 #263c58,0 12px 0 #102039;transform:perspective(1400px) rotateX(1deg) rotateY(-1deg);transform-style:preserve-3d;animation:hub-popup-enter 560ms cubic-bezier(.34,1.56,.64,1) both}
